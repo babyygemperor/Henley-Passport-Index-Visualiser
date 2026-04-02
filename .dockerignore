@@ -1,0 +1,12 @@
+.git
+.idea/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+misc.py
+misc.txt
+static/map.html
+henley-passport-index-*.csv
+henley-passport-index-count-*.csv

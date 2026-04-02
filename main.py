@@ -1,38 +1,219 @@
-import numpy
-from flask import Flask, render_template, request, redirect, jsonify
-from flask_cors import CORS, cross_origin
+from __future__ import annotations
+
+import os
+import re
+import threading
+import unicodedata
+from pathlib import Path
+
 import pandas as pd
-import folium
-import json
-from folium import MacroElement
-from jinja2 import Template
+from flask import Flask, jsonify, redirect, render_template, request
+from flask_cors import CORS
+
+from dataset_constants import DATASET_VERSION_FILENAME, LATEST_COUNTS_FILENAME, LATEST_REQUIREMENTS_FILENAME
+
+DEFAULT_HOST = "0.0.0.0"
+DEFAULT_PORT = 7319
+DEFAULT_APP_ENV = "local"
+DEFAULT_LOCAL_API_BASE = "same-origin"
+DEFAULT_PROD_API_BASE = "https://passportsservice.aamin.dev"
+
+FRONTEND_ENVIRONMENTS = {
+    "local": {
+        "api_base": DEFAULT_LOCAL_API_BASE,
+        "label": "Localhost",
+    },
+    "prod": {
+        "api_base": DEFAULT_PROD_API_BASE,
+        "label": "Production",
+    },
+}
+
+COUNTRY_NAME_ALIASES = {
+    "Czech Republic": "Czechia",
+    "Saint Kitts and Nevis": "St. Kitts and Nevis",
+    "Saint Lucia": "St. Lucia",
+    "Saint Vincent and the Grenadines": "St. Vincent and the Grenadines",
+    "The Bahamas": "Bahamas",
+    "United States Virgin Islands": "US Virgin Islands",
+}
 
 app = Flask(__name__, static_folder='static')
-CORS(app, origins=['http://127.0.0.1:5000', 'http://localhost:5000'])
+CORS(app)
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / 'static'
+REQUIREMENTS_PATH = BASE_DIR / LATEST_REQUIREMENTS_FILENAME
+COUNTS_PATH = BASE_DIR / LATEST_COUNTS_FILENAME
+DATASET_VERSION_PATH = BASE_DIR / DATASET_VERSION_FILENAME
+DATASET_LOCK = threading.RLock()
+DATASET_STATE: dict[str, object] | None = None
+DATASET_SIGNATURE: tuple[object, ...] | None = None
 
-# Load the visa requirements data
-df = pd.read_csv('visa_requirements.csv')
-score_df = pd.read_csv('visa_free_statistics.csv')
-# Load data
-countries = df['Origin'].unique().tolist()
+
+def normalize_country_name(value: str | None) -> str:
+    normalized = unicodedata.normalize('NFD', (value or ''))
+    normalized = ''.join(character for character in normalized if unicodedata.category(character) != 'Mn')
+    normalized = normalized.lower()
+    normalized = re.sub(r'\([^)]*\)', ' ', normalized)
+    normalized = re.sub(r'^the\s+', '', normalized)
+    normalized = re.sub(r'\bsaint\b', 'st', normalized)
+    normalized = re.sub(r"[.'&,/\\-]", ' ', normalized)
+    normalized = re.sub(r'\s+', ' ', normalized)
+    return normalized.strip()
+
+
+def build_normalized_country_lookup(countries: list[str], country_set: set[str]) -> dict[str, str]:
+    normalized_country_lookup = {
+        normalize_country_name(country): country
+        for country in countries
+    }
+
+    for alias, canonical in COUNTRY_NAME_ALIASES.items():
+        if canonical in country_set:
+            normalized_country_lookup[normalize_country_name(alias)] = canonical
+
+    return normalized_country_lookup
+
+
+def get_dataset_signature() -> tuple[object, ...]:
+    if DATASET_VERSION_PATH.exists():
+        return ("marker", DATASET_VERSION_PATH.stat().st_mtime_ns)
+
+    return (
+        "csv",
+        REQUIREMENTS_PATH.stat().st_mtime_ns,
+        COUNTS_PATH.stat().st_mtime_ns,
+    )
+
+
+def load_dataset_state() -> dict[str, object]:
+    df = pd.read_csv(REQUIREMENTS_PATH)
+    score_df = pd.read_csv(COUNTS_PATH)
+    country_frame = (
+        df[['Origin', 'Origin Code']]
+        .dropna(subset=['Origin', 'Origin Code'])
+        .drop_duplicates()
+        .sort_values('Origin')
+    )
+    country_records = (
+        country_frame
+        .rename(columns={'Origin': 'name', 'Origin Code': 'code'})
+        .to_dict('records')
+    )
+    countries = [record['name'] for record in country_records]
+    country_set = set(countries)
+
+    print(
+        f"Loaded dataset with {len(country_records)} passports "
+        f"from {LATEST_REQUIREMENTS_FILENAME} and {LATEST_COUNTS_FILENAME}"
+    )
+
+    return {
+        "df": df,
+        "score_df": score_df,
+        "country_records": country_records,
+        "countries": countries,
+        "country_set": country_set,
+        "normalized_country_lookup": build_normalized_country_lookup(countries, country_set),
+    }
+
+
+def get_dataset_state() -> dict[str, object]:
+    global DATASET_SIGNATURE, DATASET_STATE
+
+    signature = get_dataset_signature()
+    if DATASET_STATE is not None and DATASET_SIGNATURE == signature:
+        return DATASET_STATE
+
+    with DATASET_LOCK:
+        signature = get_dataset_signature()
+        if DATASET_STATE is None or DATASET_SIGNATURE != signature:
+            DATASET_STATE = load_dataset_state()
+            DATASET_SIGNATURE = signature
+        return DATASET_STATE
+
+
+def resolve_country_name(country: str | None, dataset_state: dict[str, object] | None = None) -> str | None:
+    if not country:
+        return None
+
+    state = dataset_state or get_dataset_state()
+    country_set = state["country_set"]
+    normalized_country_lookup = state["normalized_country_lookup"]
+
+    if country in country_set:
+        return country
+
+    alias_match = COUNTRY_NAME_ALIASES.get(country)
+    if alias_match in country_set:
+        return alias_match
+
+    return normalized_country_lookup.get(normalize_country_name(country))
+
+
+def get_frontend_environment() -> tuple[str, dict[str, str]]:
+    app_env = os.environ.get("APP_ENV", DEFAULT_APP_ENV).strip().lower() or DEFAULT_APP_ENV
+    if app_env not in FRONTEND_ENVIRONMENTS:
+        app_env = DEFAULT_APP_ENV
+
+    config = dict(FRONTEND_ENVIRONMENTS[app_env])
+    api_base_override = os.environ.get("PASSPORTS_API_BASE_URL", "").strip()
+    if api_base_override:
+        config["api_base"] = api_base_override
+
+    return app_env, config
+
+
+def get_asset_version(filename: str) -> str:
+    asset_path = STATIC_DIR / filename
+    try:
+        return str(int(asset_path.stat().st_mtime))
+    except FileNotFoundError:
+        return "1"
 
 
 @app.after_request
 def add_headers(response):
     response.headers['Access-Control-Allow-Origin'] = '*'  # Allow requests from any origin
-    response.headers['Access-Control-Allow-Methods'] = 'POST, OPTIONS'  # Allow POST and OPTIONS methods
+    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'  # Allow GET, POST and OPTIONS methods
     response.headers['Access-Control-Allow-Headers'] = 'Content-Type'  # Allow 'Content-Type' header
     return response
 
 
 def get_visa_free_score(country):
-    return score_df[(score_df['Origin'] == country)]['Visa Free'].values[0]
+    state = get_dataset_state()
+    canonical_country = resolve_country_name(country, dataset_state=state)
+    if canonical_country is None:
+        return 0
+
+    score_df = state["score_df"]
+    score_series = score_df.loc[score_df['Origin'] == canonical_country, 'Visa Free']
+    if score_series.empty:
+        return 0
+
+    return int(score_series.iloc[0])
 
 
 def get_country_requirement_list(country):
-    return df[df['Origin'] == country].drop('Origin', axis=1).rename(
-        columns={"Destination": "country", "Requirement": "status", 'Destination Code': 'country_A3'}) \
-        .replace({numpy.nan: country}).to_dict('records')
+    state = get_dataset_state()
+    canonical_country = resolve_country_name(country, dataset_state=state)
+    if canonical_country is None:
+        return []
+
+    df = state["df"]
+    country_rows = (
+        df[df['Origin'] == canonical_country]
+        .drop(columns=['Origin'])
+        .rename(columns={
+            'Destination': 'country',
+            'Destination Code': 'country_A3',
+            'Requirement': 'status',
+        })
+        .copy()
+    )
+    country_rows['country'] = country_rows['country'].fillna(canonical_country)
+    country_rows = country_rows.astype(object).where(pd.notna(country_rows), None)
+    return country_rows.to_dict('records')
 
 
 @app.errorhandler(404)
@@ -42,24 +223,40 @@ def page_not_found(e):
 
 @app.route('/countries', methods=['POST', 'GET'])
 def get_country_list():
-    return jsonify(countries)
+    return jsonify(get_dataset_state()["country_records"])
 
 
 @app.route('/country', methods=['POST'])
 def get_country_details():
-    print(request.json)
-    return jsonify(get_country_requirement_list(request.json.get('country')))
+    payload = request.get_json(silent=True) or {}
+    return jsonify(get_country_requirement_list(payload.get('country')))
 
 
 @app.route('/score', methods=['POST'])
 def get_country_score():
-    return str(get_visa_free_score(request.json.get('country')))
+    payload = request.get_json(silent=True) or {}
+    return str(get_visa_free_score(payload.get('country')))
 
 
 @app.route('/', methods=['GET', 'POST'])
 def index():
-    return render_template('index.html')
+    app_env, frontend_config = get_frontend_environment()
+    return render_template(
+        'index.html',
+        app_env=app_env,
+        api_base=frontend_config["api_base"],
+        environment_label=frontend_config["label"],
+        asset_versions={
+            "styles": get_asset_version("styles.css"),
+            "app": get_asset_version("app.js"),
+            "world": get_asset_version("world.geojson"),
+        },
+    )
 
 
 if __name__ == '__main__':
-    app.run(debug=True)
+    app.run(
+        host=os.environ.get('HOST', DEFAULT_HOST),
+        port=int(os.environ.get('PORT', DEFAULT_PORT)),
+        debug=os.environ.get('FLASK_DEBUG', '0') == '1',
+    )

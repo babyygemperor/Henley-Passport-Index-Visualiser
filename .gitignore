@@ -2,3 +2,12 @@ venv
 .idea/
 misc.py
 static/map.html
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+bin/
+include/
+lib/
+pyvenv.cfg
+.dataset-refresh-stamp.json
