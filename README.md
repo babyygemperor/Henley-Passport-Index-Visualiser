@@ -49,7 +49,7 @@ The container has its own refresh schedule. Defaults are `TZ=UTC`, `DATA_REFRESH
 `static/countries.geojson` is a simplified copy of `static/world.geojson`. To regenerate it with Mapshaper, run
 
 ```bash
-mapshaper static/world.geojson -simplify 9% keep-shapes -o force precision=0.01 format=geojson static/countries.geojson
+mapshaper static/world.geojson -simplify 9% keep-shapes -o force precision=0.0001 format=geojson static/countries.geojson
 ```
 
 [Leaflet](static/vendor/leaflet/LICENSE) and [DM Sans](static/vendor/dm-sans/LICENSE) are served locally. Flags are from [FlagCDN](https://flagcdn.com/).

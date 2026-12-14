@@ -27,6 +27,8 @@ const flagUrl = code => "/static/flags/flag_" + code + ".svg";
 const hour = 3600000;
 let snapshot, selected, ranking, countries, selectedFilter = "";
 let map, polygons, colours, activeRefresh = false, lastAttempt = 0;
+let homeMarker;
+const countryBounds = new Map();
 const picker = byId("select_country");
 const search = byId("destination-search");
 const filter = byId("filter");
@@ -48,6 +50,7 @@ function setTheme(theme) {
     colours = Object.fromEntries([...Object.values(statusClass), "unknown", "border", "ink"]
         .map(key => [key, style.getPropertyValue("--" + key).trim()]));
     polygons?.setStyle(mapStyle);
+    markSmallPassport();
 }
 
 function validate(data) {
@@ -189,6 +192,7 @@ function renderRoute() {
     renderCategories();
     applyFilter(selectedFilter);
     if (!map) drawMap();
+    else markSmallPassport();
 }
 
 function flag(code) {
@@ -296,6 +300,7 @@ function mapStyle(feature) {
 
 function attachCountry(feature, layer) {
     const code = feature.properties.ISO_A3;
+    countryBounds.set(code, layer.getBounds());
     layer.bindTooltip(() => {
         const item = countries.get(code);
         const tip = span(item?.name || feature.properties.ADMIN);
@@ -310,6 +315,21 @@ function attachCountry(feature, layer) {
         el.dataset.code = code;
         if (!snapshot.passports[code]) el.style.cursor = "default";
     });
+}
+
+function markSmallPassport() {
+    const bounds = countryBounds.get(selected);
+    if (!bounds) return;
+    const size = map.project(bounds.getNorthEast()).subtract(map.project(bounds.getSouthWest()));
+    if (Math.max(size.x, -size.y) >= 9) {
+        homeMarker?.remove();
+        return;
+    }
+    if (!homeMarker) {
+        homeMarker = L.circleMarker(bounds.getCenter(), {radius: 5, weight: 2, fillOpacity: 1, interactive: false});
+    }
+    homeMarker.setLatLng(bounds.getCenter()).setStyle({color: colours.ink, fillColor: colours.home});
+    homeMarker.addTo(map).bringToFront();
 }
 
 function fitMap() {
@@ -339,9 +359,11 @@ async function drawMap() {
             byId("zoom-out").onclick = () => map.zoomOut();
             byId("reset-map").onclick = fitMap;
         }
-        const response = await fetch("/static/countries.geojson");
+        const response = await fetch("/static/countries.geojson?v=2");
         if (!response.ok) throw Error("Missing boundaries");
         polygons = L.geoJSON(await response.json(), {style: mapStyle, onEachFeature: attachCountry}).addTo(map);
+        map.on("zoomend", markSmallPassport);
+        markSmallPassport();
     } catch (error) {
         console.error("Map unavailable", error);
         retry.hidden = false;
