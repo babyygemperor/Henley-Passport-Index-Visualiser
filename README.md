@@ -2,7 +2,21 @@
 
 [Explore the map](https://passports.aamin.dev/) or [compare passport rankings](https://passports.aamin.dev/#rankings). Choose a passport on the map or in the selector, then use the legend to filter destinations. Each passport has a direct link, for example [India](https://passports.aamin.dev/#IND).
 
-The access score uses the [Henley Passport Index](https://www.henleyglobal.com/passport-index/methodology) visa-free indicator. Visa-free entry, visa on arrival and travel authorisations (ETA/ESTA) count towards the score. eVisas, advance visas, restrictions and the passport's own country do not. Always check official entry rules before travelling.
+Rankings use the **Atlas score**. Documented freedom of movement earns 2 points per destination. Visa-free entry, visa on arrival and travel authorisations (ETA/ESTA) earn 1 point each. Each destination counts once. Conditional agreements earn no bonus. The [Henley score](https://www.henleyglobal.com/passport-index/methodology) is displayed alongside it, unchanged. Always check official entry rules before travelling.
+
+## Comparing passports and destinations
+
+**Passports** shows where a passport can take you. **Destinations** shows which passports can enter the selected country or territory, including places without a passport of their own. The destination summary counts incoming passports with Henley access, excluding the home passport.
+
+Select **Compare** for up to four passports or destinations. The map shows the best available rule in each row, in order of preference: freedom of movement, visa free, visa on arrival, ETA/ESTA, eVisa, visa required, restricted. Selected countries are marked separately. The list shows each rule individually. Use **Different rules** to narrow both views, and select a country or row for details. Zoom with the mouse wheel or the map controls.
+
+**Copy link** preserves the order, direction and view. For example, try [German and Indian passports](http://localhost:7319/#DEU+IND), [travel to Germany and India](http://localhost:7319/#destination/DEU+IND) or [movement rights in Ireland and the UK](http://localhost:7319/#destination/IRL+GBR/movement).
+
+**Freedom of movement** includes selected nationality-based residence routes, such as MERCOSUR and Andean residence. **Apply for residence** means the right to settle or work requires approval. Visitor entry alone is insufficient. The conditional category covers more limited schemes such as specific occupations or quotas. **Not listed** means coverage is unknown.
+
+South American rules are directional. For example, Chile accepts five nationalities under its reciprocity scheme, while Argentina and Uruguay have broader eligibility. The rule for each route links to its source. In the Caribbean, the skills certificate scheme is conditional, while the narrower OECS and CARICOM full movement agreements take precedence where applicable.
+
+The [agreements](static/movement.js) are manually reviewed, with sources and separate rules for each direction when needed. Review the links and update the review date when changing them. The daily Henley refresh covers entry requirements only. Movement coverage is partial, so the Atlas score only reflects the recorded agreements.
 
 ## Daily updates
 
@@ -21,6 +35,7 @@ python3.11 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 python -m unittest discover -s tests
+node --test tests/comparison.test.cjs
 python main.py
 ```
 
@@ -50,6 +65,7 @@ The container has its own refresh schedule. Defaults are `TZ=UTC`, `DATA_REFRESH
 
 ```bash
 mapshaper static/world.geojson -simplify 9% keep-shapes -o force precision=0.0001 format=geojson static/countries.geojson
+node scripts/split-territories.cjs
 ```
 
 [Leaflet](static/vendor/leaflet/LICENSE) and [DM Sans](static/vendor/dm-sans/LICENSE) are served locally. Flags are from [FlagCDN](https://flagcdn.com/).

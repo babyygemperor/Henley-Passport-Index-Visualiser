@@ -73,7 +73,7 @@ class RefreshTest(unittest.TestCase):
             self.assertEqual(access[codes.index(code)], "7")
             self.assertEqual(sum(key in "145" for key in access), details["score"])
 
-    def test_map_covers_all_passports(self):
+    def test_map_covers_all_passports_and_destinations(self):
         data = json.loads(Path("static/data/latest.json").read_text())
         features = json.loads(Path("static/countries.geojson").read_text())["features"]
         shapes = {
@@ -81,3 +81,4 @@ class RefreshTest(unittest.TestCase):
             if f["geometry"] and f["geometry"]["coordinates"]
         }
         self.assertEqual(set(data["passports"]) - shapes, set())
+        self.assertEqual({code for code, _ in data["destinations"]} - shapes, set())

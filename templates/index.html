@@ -9,6 +9,8 @@
     <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
     <link rel="stylesheet" href="/static/styles.css?v={{ asset_versions.styles }}">
     <script defer src="/static/vendor/leaflet/leaflet.js"></script>
+    <script defer src="/static/movement.js?v=20261214-6"></script>
+    <script defer src="/static/comparison.js?v=20261214-4"></script>
     <script defer src="/static/app.js?v={{ asset_versions.app }}"></script>
 </head>
 <body data-app-env="{{ app_env }}" data-api-base="{{ api_base }}">
@@ -29,7 +31,8 @@
     <div class="wrap top">
         <a class="brand" href="./"><img src="/static/passport.svg" alt="" width="34" height="38">Passport Atlas</a>
         <nav aria-label="Main">
-            <a id="explore" href="#"><svg><use href="#map-icon"/></svg>Explore</a>
+            <a id="explore" href="#"><svg><use href="#map-icon"/></svg>Passports</a>
+            <a id="destinations" href="#destination/DEU"><svg viewBox="0 0 24 24"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>Destinations</a>
             <a id="rankings" href="#rankings"><svg><use href="#rank-icon"/></svg>Rankings</a>
         </nav>
         <span id="freshness" role="status">Checking data</span>
@@ -43,16 +46,33 @@
         <div class="toolbar">
             <label class="picker">
                 <img id="flag" alt="" class="flag">
-                <span><span class="caption">Passport</span><strong id="selected-country-label"></strong></span>
+                <span><span id="picker-title" class="caption">Passport</span><strong id="selected-country-label"></strong></span>
                 <svg><use href="#arrow"/></svg>
                 <select id="select_country" aria-label="Choose passport"></select>
             </label>
-            <div class="stat"><span class="caption">Access score</span><strong id="selected-score-label"></strong> <span id="score-total"></span></div>
-            <a class="stat" href="#rankings"><span class="caption">Global rank</span><strong id="rank"></strong> <span id="rank-total"></span></a>
-            <button type="button" id="share-link" aria-label="Copy link to this passport"><svg><use href="#share"/></svg><span role="status">Copy link</span></button>
+            <div class="stat"><span id="score-title" class="caption">Atlas score</span><strong id="selected-score-label"></strong> <span id="score-total"></span></div>
+            <a class="stat" id="rank-stat" href="#rankings"><span class="caption">Atlas rank</span><strong id="rank"></strong> <span id="rank-total"></span></a>
+            <div class="stat" id="movement-stat" hidden><span class="caption">Free movement</span><strong id="movement-count"></strong></div>
+            <div id="passports" aria-label="Compared passports" hidden></div>
+            <label id="compare-picker">
+                <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>
+                <span id="compare-label">Compare</span>
+                <select id="add-passport" aria-label="Add passport to comparison"></select>
+            </label>
+            <button id="end-compare" hidden>End comparison</button>
+            <button type="button" id="share-link" aria-label="Copy link to this view"><svg><use href="#share"/></svg><span role="status">Copy link</span></button>
         </div>
         <div class="dashboard">
             <section id="atlas" class="panel" aria-label="Passport access map">
+                <div class="map-header">
+                    <div class="views" role="group" aria-label="Map and list view">
+                        <button id="entry-view" aria-pressed="true">Entry rules</button>
+                        <button id="movement-view" aria-pressed="false">Freedom of movement</button>
+                    </div>
+                    <button id="view-help" aria-label="About this view" title="About this view">
+                        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.4"/></svg>
+                    </button>
+                </div>
                 <div class="map-frame">
                     <div id="map-container" aria-label="Interactive world map"></div>
                     <div class="key"><i class="dot home"></i><span id="home-label"></span><i class="dot unknown"></i>No data</div>
@@ -71,7 +91,7 @@
             </section>
             <section class="panel destinations">
                 <div class="list-header">
-                    <h1>Destinations <span id="list-count" aria-live="polite"></span></h1>
+                    <h1><span id="list-title">Destinations</span> <span id="list-count" aria-live="polite"></span></h1>
                     <div class="search-row">
                         <label class="search">
                             <svg><use href="#search"/></svg>
@@ -83,18 +103,24 @@
                         </label>
                     </div>
                     <button type="button" id="active-filter" hidden></button>
+                    <p id="list-note" hidden></p>
                 </div>
                 <div id="visa-list" tabindex="0" aria-label="Destination requirements"></div>
             </section>
         </div>
     </section>
+    <dialog id="details" aria-labelledby="detail-title">
+        <form method="dialog"><button class="square" aria-label="Close"><svg><use href="#close"/></svg></button></form>
+        <h2 id="detail-title"></h2>
+        <div id="detail-content"></div>
+    </dialog>
     <section id="ranking-view" hidden>
         <div class="ranking-head">
             <h1>Passport rankings</h1>
             <label class="search"><svg><use href="#search"/></svg><input id="rank-search" type="search" placeholder="Search passports" aria-label="Search passports"></label>
         </div>
-        <p>Access scores count visa-free entry, visas on arrival and travel authorisations. Passports with the same score share a rank.</p>
-        <div class="panel"><div class="rank-line labels"><span>Rank</span><span>Passport</span><span>Access score</span></div><div id="rank-list"></div></div>
+        <p>Atlas gives 2 points for documented freedom of movement and 1 for visa-free entry, visa on arrival or ETA / ESTA. Each destination counts once. Conditional agreements earn no bonus. Movement coverage is partial.</p>
+        <div class="panel"><div class="rank-line labels"><span>Rank</span><span>Passport</span><span>Henley</span><span>Atlas</span></div><div id="rank-list"></div></div>
     </section>
     <footer>
         <span>Source &nbsp;<a href="https://www.henleyglobal.com/passport-index/methodology" target="_blank" rel="noopener">Henley Passport Index &#8599;</a></span>
