@@ -8,11 +8,20 @@ const comparison = (() => {
     const accents = ["first", "second", "third", "fourth"];
 
     function parse(hash, choices, fallback) {
-        const [codes, view] = hash.slice(1).replace(/^destination\//, "").split("/");
+        const inbound = hash.startsWith("#destination/");
+        const [codes, view] = hash.slice(1).replace(/^(destination|compare)\//, "").split("/");
         const valid = code => Object.hasOwn(choices, code);
         const selected = [...new Set(codes.toUpperCase().split("+").filter(valid))].slice(0, limit);
         if (!selected.length) selected.push(valid(fallback) ? fallback : Object.keys(choices)[0]);
-        return {codes: selected, mobility: view === "movement"};
+        // Existing + links opened a combined score before modes were split.
+        const mode = selected.length === 1 ? "single" :
+            inbound || hash.startsWith("#compare/") ? "compare" : "combine";
+        return {codes: selected, mobility: view === "movement", inbound, mode};
+    }
+
+    function route(codes, {mobility, inbound, mode}) {
+        const prefix = inbound ? "#destination/" : codes.length > 1 && mode === "compare" ? "#compare/" : "#";
+        return prefix + codes.join("+") + (mobility ? "/movement" : "");
     }
 
     function movementStatus(rule) {
@@ -92,7 +101,7 @@ const comparison = (() => {
         return keys.includes("conditional") ? "conditional" : "unlisted";
     }
 
-    function destinations(data, codes, mobility, inbound = false) {
+    function destinations(data, codes, mobility, inbound = false, combine = false) {
         const indices = new Map(data.destinations.map(([code], i) => [code, i]));
         const rows = inbound ? Object.entries(data.passports).map(([code, p]) => [code, p.name]) : data.destinations;
         return new Map(rows.map(([code, name]) => {
@@ -103,17 +112,18 @@ const comparison = (() => {
             });
             const keys = results.map(r => displayStatus(r, mobility));
             const home = keys.includes("N/A");
-            const status = mobility ? group(keys) : home ? "N/A" : preference.find(key => keys.includes(key));
-            const winners = keys.filter(key => key === status).length;
-            const best = winners === keys.length ? "all" : winners === 1 ? accents[keys.indexOf(status)] : "some";
+            const order = mobility ? ["movement", "conditional", "unlisted"] : preference;
+            const status = home ? "N/A" : mobility && !combine ? group(keys) : order.find(key => keys.includes(key));
+            const winners = results.filter((_, i) => keys[i] === status);
+            const best = winners.length === keys.length ? "all" : winners.length === 1 ? accents[keys.indexOf(status)] : "some";
             return [code, {
                 code, name: data.passports[code]?.name || name, results,
-                status, best: home || mobility ? null : best,
+                status, best: home || mobility ? null : best, winners,
                 differs: !home && (new Set(keys).size > 1 || (!mobility && new Set(results.map(r => r.status)).size > 1))
             }];
         }));
     }
 
-    return {limit, accents, preference, parse, destinations, movementStatus, displayStatus,
+    return {limit, accents, preference, parse, route, destinations, movementStatus, displayStatus,
         metrics, additionalPoints, atlasScore, rankPassports, entryAccess};
 })();

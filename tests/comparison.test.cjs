@@ -123,6 +123,42 @@ test("comparison links retain order, ignore duplicates and cap at four", () => {
     assert.deepEqual([...comparison.parse("#XXX", data.passports, "JPN").codes], ["JPN"]);
 });
 
+test("links preserve passport mode, direction and movement view", () => {
+    for (const [hash, mode] of [
+        ["#DEU", "single"], ["#DEU+RUS", "combine"], ["#compare/DEU+RUS", "compare"],
+        ["#destination/DEU+RUS", "compare"], ["#destination/DEU", "single"]
+    ]) {
+        for (const suffix of ["", "/movement"]) {
+            const state = comparison.parse(hash + suffix, data.passports, "JPN");
+            assert.equal(state.mode, mode);
+            assert.equal(comparison.route(state.codes, state), hash + suffix);
+        }
+    }
+    const single = comparison.parse("#compare/DEU+DEU+XXX", data.passports, "JPN");
+    assert.equal(comparison.route(single.codes, single), "#DEU");
+});
+
+test("combined rows identify all best passports, while comparison retains individual rules", () => {
+    const codes = ["DEU", "RUS", "FRA"];
+    const compare = comparison.destinations(data, codes, true);
+    const combined = comparison.destinations(data, codes, true, false, true);
+    assert.equal(compare.get("BLR").status, "second");
+    assert.equal(combined.get("BLR").status, "movement");
+    assert.deepEqual(Array.from(combined.get("BLR").winners, r => r.origin), ["RUS"]);
+    assert.equal(compare.get("ITA").status, "some");
+    assert.deepEqual(Array.from(combined.get("ITA").winners, r => r.origin), ["DEU", "FRA"]);
+    assert.equal(combined.get("LIE").status, "conditional");
+    assert.equal(combined.get("DEU").status, "N/A");
+    assert.equal(combined.get("JPN").status, "unlisted");
+    for (const mobility of [false, true]) {
+        for (const row of comparison.destinations(data, codes, mobility, false, true).values()) {
+            assert.ok(row.winners.length, row.code);
+            const matches = row.results.filter(r => comparison.displayStatus(r, mobility) === row.status);
+            assert.deepEqual(row.winners, matches);
+        }
+    }
+});
+
 test("movement agreements are directional, sourced and separate from visit rules", () => {
     assert.equal(movement.lookup("GBR", "FRA"), undefined);
     assert.equal(movement.lookup("DEU", "DEU"), undefined);

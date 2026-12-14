@@ -36,7 +36,8 @@ const normalize = text => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").
 const flagUrl = code => "/static/flags/flag_" + code + ".svg";
 const hour = 3600000;
 let snapshot, selected, ranking, countries, selectedFilter = "";
-let selection = [], comparing = false, mobility = false, inbound = false;
+let selection = [], multiple = false, comparing = false, mobility = false, inbound = false;
+let passportMode = "combine";
 let places, choices, combined;
 const geographyData = typeof geography === "undefined" ? null : geography;
 const compact = new Intl.NumberFormat("en", {notation: "compact", maximumSignificantDigits: 3});
@@ -46,6 +47,7 @@ const homeMarkers = new Map();
 const countryBounds = new Map();
 const picker = byId("select_country");
 const addPicker = byId("add-passport");
+const comparePicker = byId("compare-passport");
 const search = byId("destination-search");
 const filter = byId("filter");
 
@@ -165,8 +167,8 @@ async function refresh() {
     }
 }
 
-function route(codes, showMovement = mobility, byDestination = inbound) {
-    return (byDestination ? "#destination/" : "#") + codes.join("+") + (showMovement ? "/movement" : "");
+function route(codes, showMovement = mobility, byDestination = inbound, mode = passportMode) {
+    return comparison.route(codes, {mobility: showMovement, inbound: byDestination, mode});
 }
 
 function goToCountry(code) {
@@ -180,22 +182,38 @@ function renderSelection() {
     picker.setAttribute("aria-label", "Choose " + noun);
     byId("picker-title").textContent = inbound ? "Destination" : "Passport";
     const toolbar = byId("passports");
-    toolbar.setAttribute("aria-label", "Compared " + noun + "s");
-    toolbar.hidden = !comparing;
-    byId("end-compare").hidden = !comparing;
+    toolbar.setAttribute("aria-label", (combined ? "Combined " : "Compared ") + noun + "s");
+    toolbar.hidden = !multiple;
+    byId("end-compare").hidden = !multiple;
+    byId("end-compare").textContent = combined ? "Single passport" : "End comparison";
+    byId("explorer").classList.toggle("multiple", multiple);
     byId("explorer").classList.toggle("comparing", comparing);
-    byId("compare-picker").hidden = selection.length >= comparison.limit;
-    byId("compare-label").textContent = comparing ? "Add " + noun : inbound ? "Compare" : "Combine";
-    addPicker.setAttribute("aria-label", inbound ? "Add destination to comparison" : "Combine and compare passports");
-    const current = combined || choices[selection[0]];
-    addPicker.replaceChildren(new Option(inbound ? "Add a destination" : "Add a passport", ""), ...options
-        .filter(p => !selection.includes(p.code)).map(p => {
-            const gain = inbound ? "" : " (+" + comparison.additionalPoints(current, p) + " pts)";
-            return new Option(p.name + gain, p.code);
+    byId("passport-mode").hidden = !multiple || inbound;
+    byId("compare-mode").setAttribute("aria-pressed", comparing);
+    byId("combine-mode").setAttribute("aria-pressed", !!combined);
+    const full = selection.length >= comparison.limit;
+    byId("compare-picker").hidden = full || !!combined;
+    byId("combine-picker").hidden = full || inbound || comparing;
+    byId("compare-label").textContent = multiple ? "Add " + noun : "Compare";
+    byId("combine-label").textContent = multiple ? "Add passport" : "Combine";
+    comparePicker.setAttribute("aria-label", multiple ? "Add " + noun + " to comparison" : "Compare " + noun + "s");
+    addPicker.setAttribute("aria-label", multiple ? "Add passport to combination" : "Combine passports");
+    const available = options.filter(p => !selection.includes(p.code));
+    if (!byId("compare-picker").hidden) {
+        comparePicker.replaceChildren(new Option("Compare " + noun + "s", ""),
+            ...available.map(p => new Option(p.name, p.code)));
+        comparePicker.options[0].disabled = true;
+    }
+    if (!byId("combine-picker").hidden) {
+        const current = combined || choices[selection[0]];
+        addPicker.replaceChildren(new Option("Combine passports", ""), ...available.map(p => {
+            const gain = comparison.additionalPoints(current, p);
+            return new Option(p.name + " (+" + gain + " pts)", p.code);
         }));
-    addPicker.options[0].disabled = true;
+        addPicker.options[0].disabled = true;
+    }
     toolbar.replaceChildren();
-    if (!comparing) return;
+    if (!multiple) return;
     selection.forEach((code, index) => {
         const p = choices[code];
         const card = span("", "compare-card " + comparison.accents[index]);
@@ -203,6 +221,10 @@ function renderSelection() {
         name.title = p.name;
         const details = span("");
         details.append(name, span(inbound ? p.visitors + " with access" : "Mobility " + p.atlas + " · Rank #" + p.rank, "compare-stats"));
+        if (comparing && !inbound) {
+            details.append(span(p.reachable + " reachable", "compare-stats"),
+                span(share(p.area, "area") + " land · " + share(p.population, "population") + " population", "compare-stats"));
+        }
         const remove = document.createElement("button");
         remove.textContent = "×";
         remove.setAttribute("aria-label", "Remove " + p.name);
@@ -218,12 +240,12 @@ function share(value, metric) {
 }
 
 function renderCoverage() {
-    byId("coverage").hidden = inbound;
+    byId("coverage").hidden = inbound || comparing;
+    byId("combined").hidden = !multiple || comparing;
     combined = null;
-    if (inbound) return;
+    if (inbound || comparing) return;
     const strongest = ranking.find(p => selection.includes(p.code));
-    byId("combined").hidden = !comparing;
-    if (comparing) {
+    if (multiple) {
         combined = comparison.metrics(snapshot, selection, geographyData, strongest.code);
         const gain = combined.atlas - strongest.atlas;
         const button = byId("score-gain");
@@ -264,15 +286,17 @@ function renderRoute() {
     choices = byDestination ? places : Object.fromEntries(ranking.map(p => [p.code, p]));
     const state = comparison.parse(location.hash, choices, readPreference("passport") || "DEU");
     const changed = inbound !== byDestination || selection.join() !== state.codes.join();
-    if (changed || mobility !== state.mobility) {
+    if (changed || mobility !== state.mobility || comparing !== (state.mode === "compare")) {
         selectedFilter = "";
         if (changed) search.value = "";
         byId("details").close();
         polygons?.eachLayer(layer => layer.closeTooltip());
     }
-    inbound = byDestination;
+    inbound = state.inbound;
     selection = state.codes;
-    comparing = selection.length > 1;
+    multiple = selection.length > 1;
+    comparing = state.mode === "compare";
+    if (!inbound && multiple) passportMode = state.mode;
     mobility = state.mobility;
     const code = selection[0];
     selected = code;
@@ -285,13 +309,13 @@ function renderRoute() {
     byId("entry-view").setAttribute("aria-pressed", !mobility);
     byId("movement-view").setAttribute("aria-pressed", mobility);
     const country = choices[code];
-    countries = comparison.destinations(snapshot, selection, mobility, inbound);
+    countries = comparison.destinations(snapshot, selection, mobility, inbound, state.mode === "combine");
     renderCoverage();
     renderSelection();
     picker.value = code;
     byId("flag").src = flagUrl(code);
     byId("selected-country-label").textContent = country.name;
-    byId("home-label").textContent = comparing ? (inbound ? "Selected destinations" : "Selected passports") : country.name;
+    byId("home-label").textContent = multiple ? (inbound ? "Selected destinations" : "Selected passports") : country.name;
     byId("rank-stat").hidden = inbound;
     byId("movement-stat").hidden = !inbound;
     byId("score-title").textContent = inbound ? "With access" : "Mobility score";
@@ -311,10 +335,10 @@ function renderRoute() {
     byId("visa-list").setAttribute("aria-label", listTitle + " and entry rules");
     byId("atlas").setAttribute("aria-label", inbound ? "Incoming passport map" : "Passport access map");
     const note = byId("list-note");
-    note.hidden = !mobility && !comparing && !inbound;
+    note.hidden = !mobility && !multiple && !inbound;
     note.textContent = mobility
         ? "Selected agreements only. Unlisted routes may have rights. Reviewed " + movement.reviewed + "."
-        : combined ? "The map and combined score use the best rule per destination. Home countries are marked separately."
+        : combined ? "Each destination shows the best entry rule and the passports it applies to."
         : comparing ? "Map colours show the best rule available in each row."
         : "Entry into " + country.name + " by passport. Access includes visa-free entry, visas on arrival and ETA / ESTA.";
     renderCategories();
@@ -458,7 +482,7 @@ function compareHeader() {
 
 function renderDestinations() {
     const query = normalize(search.value);
-    const entries = [...countries.values()].filter(d => (comparing || d.code !== selected) && matches(d)
+    const entries = [...countries.values()].filter(d => (multiple || d.code !== selected) && matches(d)
         && normalize(d.name + " " + d.code).includes(query));
     const priority = entry => entry.results.some(r => r.rule && !r.rule.conditional) ? 2
         : entry.results.some(r => r.rule) ? 1 : 0;
@@ -472,9 +496,9 @@ function renderDestinations() {
     }
     for (const entry of entries) {
         const {code, name, results} = entry;
-        const row = document.createElement(comparing ? "button" : "div");
+        const row = document.createElement(multiple ? "button" : "div");
         row.className = "destination" + (comparing ? " matrix-row" : "");
-        const title = document.createElement(!comparing && choices[code] ? "a" : "span");
+        const title = document.createElement(!multiple && choices[code] ? "a" : "span");
         title.className = "destination-name";
         title.append(flag(code), span(name, "name"));
         if (title.tagName === "A") {
@@ -482,9 +506,16 @@ function renderDestinations() {
             title.title = "View " + name + (inbound ? " as a destination" : " passport");
         }
         row.append(title);
-        if (comparing) {
+        if (multiple) row.onclick = () => showDetails(entry);
+        if (combined) {
+            const best = span("", "rule-info");
+            const origins = entry.winners.map(r => r.origin);
+            const source = origins.length === selection.length ? "All passports" : origins.join(" · ");
+            best.append(ruleBadge(entry.winners[0]));
+            if (entry.status !== "unlisted") best.append(span(source, "right-note"));
+            row.append(best);
+        } else if (comparing) {
             row.setAttribute("aria-label", name + ". " + results.map((r, i) => selection[i] + ": " + resultText(r)).join(". "));
-            row.onclick = () => showDetails(entry);
             for (const r of results) {
                 const cell = span("", "matrix-cell");
                 cell.append(ruleBadge(r));
@@ -525,7 +556,7 @@ function showDetails(entry) {
         if (inbound) body.append(paragraph("Destinations shows entry rules for each incoming passport. The access count uses Henley entry rules and excludes the destination's own passport."));
         body.append(paragraph("The mobility score awards 2 points for freedom of movement and 1 for visa-free entry, visa on arrival or ETA / ESTA. Each route counts once. You can show the original Henley score in Rankings."));
         if (!inbound) {
-            body.append(paragraph("Combine up to four passports to keep the highest points for each destination. The gain is measured against the strongest passport. Home gives no points by itself, but another passport can score there."));
+            body.append(paragraph("Compare shows individual scores and rules side by side. Combine keeps the highest points per destination and shows the gain over the strongest passport. Home gives no points by itself, but another passport can score there."));
             body.append(paragraph("Reachable destinations include home countries and any destination earning points. Land and population count each once, regardless of filters or map view. They do not affect your score."));
             if (geographyData) {
                 const {world, year} = geographyData;
@@ -541,7 +572,8 @@ function showDetails(entry) {
         }
         body.append(paragraph("Free movement includes nationality-based residence routes. Where marked, you must apply and receive approval before settling or working. Routes limited to particular jobs, worker categories or quotas are conditional and earn no bonus."));
         body.append(paragraph(mobility
-            ? "Comparison colours show who has documented freedom of movement. Conditional routes are listed separately."
+            ? combined ? "The map shows the best movement status across your passports. Select a destination to see each passport’s rights."
+                : "Comparison colours show who has documented freedom of movement. Conditional routes are listed separately."
             : "Comparisons show the best rule in this order: free movement, visa free, visa on arrival, ETA / ESTA, eVisa, visa required, restricted. Selected countries are marked separately."));
     } else {
         for (const r of entry.results) {
@@ -582,7 +614,7 @@ function attachCountry(feature, layer) {
         const tip = span(item?.name || feature.properties.ADMIN);
         if (!item) tip.append(span(selection.includes(code) ? "Selected destination" : "No data", "tooltip-status"));
         else for (const r of item.results) {
-            const prefix = inbound ? "To " + r.destination + " · " : comparing ? r.origin + " · " : "";
+            const prefix = inbound ? "To " + r.destination + " · " : multiple ? r.origin + " · " : "";
             tip.append(span(prefix + resultText(r), "tooltip-status"));
         }
         return tip;
@@ -590,7 +622,7 @@ function attachCountry(feature, layer) {
     layer.on("mouseover", () => layer.setStyle({color: colours.ink, weight: 1.5, fillOpacity: 1}));
     layer.on("mouseout", () => layer.setStyle(mapStyle(feature)));
     layer.on("click", () => {
-        if (comparing || mobility) {
+        if (multiple || mobility) {
             if (countries.has(code)) showDetails(countries.get(code));
         } else goToCountry(code);
     });
@@ -617,7 +649,8 @@ function markSmallPassport() {
 }
 
 function fitMap() {
-    map.invalidateSize({animate: false, pan: false});
+    // Let fitBounds set the new centre before Leaflet enforces its pan limits.
+    map.invalidateSize({animate: false, pan: false, debounceMoveend: true});
     const bounds = [[-57, -180], [84, 180]];
     const narrow = map.getSize().x < 730;
     map.setMinZoom(0);
@@ -631,7 +664,8 @@ async function drawMap() {
     try {
         if (!map) {
             map = L.map("map-container", {
-                zoomControl: false, attributionControl: false, zoomSnap: 0,
+                // The observer below also handles panel widths changing between modes.
+                trackResize: false, zoomControl: false, attributionControl: false, zoomSnap: 0,
                 maxZoom: 8, minZoom: 0, scrollWheelZoom: true, wheelPxPerZoomLevel: 110,
                 maxBounds: [[-85, -190], [85, 190]], maxBoundsViscosity: 1
             });
@@ -690,9 +724,12 @@ byId("share-link").onclick = async () => {
     } catch { window.prompt("Copy passport link", url.href); }
 };
 picker.onchange = () => goToCountry(picker.value);
-addPicker.onchange = () => {
-    if (addPicker.value) location.hash = route([...selection, addPicker.value]);
-};
+for (const [mode, control] of [["compare", comparePicker], ["combine", addPicker]]) {
+    control.onchange = () => {
+        if (control.value) location.hash = route([...selection, control.value], mobility, inbound, mode);
+    };
+    byId(mode + "-mode").onclick = () => { location.hash = route(selection, mobility, false, mode); };
+}
 byId("end-compare").onclick = () => goToCountry(selected);
 byId("score-gain").onclick = () => {
     search.value = "";
