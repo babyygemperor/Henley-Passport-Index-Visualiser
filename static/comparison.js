@@ -45,30 +45,39 @@ const comparison = (() => {
         return status === "movement" ? 2 : Number(entryAccess.has(status));
     }
 
+    function addPlace(coverage, place) {
+        coverage.reachable++;
+        // Avoid partial percentages when a new destination lacks geography.
+        coverage.population += place?.population ?? NaN;
+        coverage.area += place?.area ?? NaN;
+    }
+
     // The map marks every citizenship as home, but another passport may
     // still earn points on that route. Never add two scores for one place.
     function metrics(data, codes, geography, baseline = codes[0]) {
-        let atlas = 0, reachable = 0, population = 0, area = 0;
+        let atlas = 0;
+        const coverage = {reachable: 0, population: 0, area: 0};
+        const withEVisa = {...coverage};
         const byDestination = new Uint8Array(data.destinations.length);
         const improved = new Set();
         data.destinations.forEach(([destination], index) => {
-            let best = 0, original = 0;
+            let best = 0, original = 0, hasEVisa = false;
             for (const origin of codes) {
-                const value = points(routeResult(data, origin, destination, index));
+                const result = routeResult(data, origin, destination, index);
+                if (result.status === "eVisa") hasEVisa = true;
+                const value = points(result);
                 if (origin === baseline) original = value;
                 best = Math.max(best, value);
             }
             if (best > original) improved.add(destination);
             byDestination[index] = best;
             atlas += best;
-            if (!best && !codes.includes(destination)) return;
-            reachable++;
+            const reachable = best > 0 || codes.includes(destination);
             const place = geography?.destinations[destination];
-            // Don't silently understate coverage if the daily feed adds a new territory.
-            population += place?.population ?? NaN;
-            area += place?.area ?? NaN;
+            if (reachable) addPlace(coverage, place);
+            if (reachable || hasEVisa) addPlace(withEVisa, place);
         });
-        return {atlas, reachable, population, area, improved, byDestination};
+        return {atlas, ...coverage, withEVisa, improved, byDestination};
     }
 
     function additionalPoints(current, candidate) {

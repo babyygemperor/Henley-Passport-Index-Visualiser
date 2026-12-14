@@ -67,12 +67,36 @@ test("citizenships take the best points per route and count each reachable place
         assert.equal(result.reachable, 6);
         assert.equal(result.area, 63);
         assert.equal(result.population, 630);
+        // ZZZ is an eVisa for both passports, AAA only for CAN.
+        assert.deepEqual({...result.withEVisa}, {reachable: 8, area: 255, population: 2550});
         assert.deepEqual([...result.improved], ["FRA", "YYY"]);
     }
+    delete geo.destinations.ZZZ;
+    const partial = comparison.metrics(fixture, ["DEU"], geo);
+    assert.ok(Number.isFinite(partial.area) && Number.isNaN(partial.withEVisa.area));
     delete geo.destinations.DEU;
     const missing = comparison.metrics(fixture, ["DEU"], geo);
     assert.ok(Number.isNaN(missing.population) && Number.isNaN(missing.area));
     assert.equal(missing.atlas, 5);
+});
+
+test("eVisa coverage adds no points and never counts a shared route twice", () => {
+    const fixture = {
+        destinations: ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG"].map(c => [c,c]),
+        types: data.types,
+        passports: {AAA: {access: "7334526"}, BBB: {access: "1713526"}}
+    };
+    const geo = {destinations: Object.fromEntries(fixture.destinations.map(([code], i) =>
+        [code, {area: 2 ** i, population: 10 * 2 ** i}]))};
+    const single = comparison.metrics(fixture, ["AAA"], geo);
+    assert.equal(single.atlas, 2);
+    assert.equal(single.reachable, 3); // home, visa on arrival and ETA
+    assert.equal(single.area, 25);
+    assert.deepEqual({...single.withEVisa}, {reachable: 5, area: 31, population: 310});
+    const pair = comparison.metrics(fixture, ["AAA", "BBB"], geo);
+    assert.equal(pair.reachable, 5);
+    assert.equal(pair.atlas, 4);
+    assert.deepEqual(pair.withEVisa, single.withEVisa);
 });
 
 test("combined points retain existing routes to another home, regardless of passport order", () => {
@@ -102,6 +126,13 @@ test("every standalone score still matches Henley plus movement bonuses", () => 
         assert.equal(p.atlas, score, p.code);
         assert.equal(p.reachable, covered.size, p.code);
         assert.equal(p.population, [...covered].reduce((sum, code) => sum + geography.destinations[code].population, 0));
+        data.destinations.forEach(([code], i) => {
+            if (data.types[p.access[i]] === "eVisa") covered.add(code);
+        });
+        assert.equal(p.withEVisa.reachable, covered.size, p.code);
+        assert.equal(p.withEVisa.population, [...covered].reduce((sum, code) => sum + geography.destinations[code].population, 0));
+        const area = [...covered].reduce((sum, code) => sum + geography.destinations[code].area, 0);
+        assert.ok(Math.abs(p.withEVisa.area - area) < 0.001, p.code);
     }
 });
 

@@ -208,11 +208,31 @@ select { position: absolute; inset: 0; height: 100%; width: 100%; opacity: 0; }
 .compare-stats { display: block; font-size: 12px; color: var(--subtle); text-wrap: balance; }
 .compare-card button { margin-left: auto; padding: 4px; font-size: 20px; color: var(--subtle); }
 .compare-card button:hover, #end-compare:hover { color: var(--brand); }
+.compare-card:has(.compare-coverage) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-content: start;
+}
+.compare-coverage {
+    grid-column: 1 / -1;
+    width: 100%;
+    font-size: 12px;
+    line-height: 1.55;
+    text-align: right;
+    border-top: 1px solid var(--line);
+    border-spacing: 0;
+}
+.compare-coverage :is(th, td) { padding: 0; }
+.compare-coverage th { color: var(--subtle); font-weight: 500; }
+.compare-coverage th[scope="row"] { text-align: left; }
+.compare-coverage th[scope="col"] { padding-top: 5px; font-size: 11px; }
+.compare-coverage td:nth-child(2) { font-weight: 700; }
+.compare-coverage td:last-child { color: var(--subtle); }
 #end-compare { font-size: 13px; font-weight: 650; color: var(--subtle); white-space: nowrap; }
 #coverage {
     display: flex;
     align-items: center;
-    margin: -4px 0 18px;
+    margin: -4px 0 0;
     border-block: 1px solid var(--line);
     padding-block: 13px;
     color: var(--subtle);
@@ -224,6 +244,10 @@ select { position: absolute; inset: 0; height: 100%; width: 100%; opacity: 0; }
 #combined[hidden] + div, #coverage > div:first-child { padding-left: 0; border: 0; }
 #coverage strong { color: var(--ink); font-size: 23px; letter-spacing: -.04em; line-height: 1.15; margin-right: 4px; }
 #coverage #combined-score { color: var(--brand); }
+.inclusive { display: block; font-size: 12px; color: var(--subtle); font-weight: 500; margin-top: 3px; }
+.inclusive b { font-weight: 650; }
+#coverage-guide { color: var(--subtle); margin: 8px 0 16px; font-size: 12px; }
+.comparing #coverage-guide { margin-top: -6px; }
 #score-gain { color: var(--brand); font-size: 13px; font-weight: 720; border-bottom: 1px dashed; }
 #score-gain:disabled { cursor: default; border: 0; color: var(--subtle); }
 #score-gain:not(:disabled):hover, #score-gain[aria-pressed=true] { border-bottom-style: solid; background: var(--wash); }
@@ -392,6 +416,8 @@ footer a { color: var(--ink); font-weight: 650; }
 #coverage-note { font-size: 13px; }
 #coverage-note a { color: var(--brand); text-decoration: underline; }
 .rank-coverage { color: var(--subtle); font-weight: 550; }
+.rank-coverage .inclusive { font-size: 11px; margin-top: 1px; }
+.rank-coverage-values .rank-coverage { color: var(--ink); }
 .rank-coverage-values { display: contents; }
 .score-option { display: flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; font-size: 14px; font-weight: 650; white-space: nowrap; }
 .score-option input { margin: 0; width: 17px; height: 17px; accent-color: var(--brand); cursor: pointer; }
@@ -516,8 +542,10 @@ dialog a:hover { text-decoration: underline; }
     nav { grid-row: 2; grid-column: 1 / -1; margin: 6px 0 0; gap: clamp(8px, 4vw, 28px); height: 45px; }
     .toolbar { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 12px; padding-block: 15px; }
     .multiple .toolbar { display: flex; }
-    #coverage { gap: 10px 6px; margin-bottom: 14px; padding-block: 10px; }
-    #coverage > div > :last-child { display: block; }
+    #coverage { gap: 10px 6px; padding-block: 10px; }
+    #coverage strong + span, #score-gain { display: block; }
+    #coverage-guide { font-size: 11px; margin-bottom: 12px; }
+    .inclusive { font-size: 11px; }
     #coverage .caption { font-size: 9px; letter-spacing: .03em; }
     .ranking-tools { align-items: flex-start; flex-direction: column; gap: 6px; margin-bottom: 8px; }
     .ranking-tools .search { max-width: none; }
@@ -525,6 +553,7 @@ dialog a:hover { text-decoration: underline; }
     .rank-coverage-values { display: flex; grid-row: 2; grid-column: 2 / span 2; justify-content: space-between; font-size: 12px; }
     #ranking-view:has(#show-henley:checked) .rank-coverage-values { grid-column-end: span 3; }
     .land::before { content: "Land "; }
+    .rank-coverage-values .land { text-align: left; }
     .people::before { content: "Population "; }
     .rank-line > :not(.rank-coverage-values) { grid-row: 1; }
     #passports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
@@ -587,6 +616,7 @@ dialog a:hover { text-decoration: underline; }
     .comparing #categories:not(:has(:nth-child(7))) { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 420px) {
+    .compare-coverage, .compare-coverage th[scope="col"] { font-size: 10px; }
     .brand { font-size: 17px; }
     #freshness { white-space: normal; max-width: 125px; line-height: 1.18; }
     .stat > span:last-child { font-size: 11px; }
@@ -598,6 +628,9 @@ dialog a:hover { text-decoration: underline; }
     .destination { padding-inline: 12px; }
 }
 @media (max-width: 360px) {
+    .compare-card:has(.compare-coverage) { grid-template-columns: minmax(0, 1fr) auto; }
+    .compare-coverage th[scope="col"] { font-size: 9px; }
+    .inclusive { font-size: 10px; }
     #coverage { font-size: 11px; }
     #coverage .caption { font-size: 8px; letter-spacing: 0; }
     .score-option { font-size: 12px; }

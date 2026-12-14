@@ -26,7 +26,9 @@ The [agreements](static/movement.js) are manually reviewed, with sources and sep
 
 ## World coverage
 
-Reachable destinations include each home country and each destination worth at least one point. Coverage sums land and population once per reachable destination, including for multiple citizenships. Switching map views, filtering or searching does not change the totals. **World coverage** in Rankings adds these percentages without changing the order.
+**Standard coverage** includes home countries, free movement, visa-free entry, visa on arrival and ETA/ESTA. **Incl. eVisa** shows the total after adding destinations accessible by eVisa. Neither measure includes destinations that require a conventional visa or restrict entry across all selected passports.
+
+Each percentage divides the land area or population of the covered destinations by the corresponding world total. Each place counts once, even with multiple passports or movement rights. The totals do not change with map views, filters or searches. **World coverage** in Rankings shows both percentages. Neither coverage nor eVisas change mobility scores or ranks.
 
 [UN DESA, World Population Prospects 2024](https://population.un.org/wpp/) supplies the 2026 mid-year medium projection and density. Land area is estimated in km² by dividing population by density. The denominators sum all 237 UN countries and areas (excluding Antarctica), not just the 227 destinations. The [January 2026 correction for Togo](https://population.un.org/wpp/assets/Files/WPP2024_Release-Note-rev1.pdf) is included in both totals. French West Indies groups Guadeloupe and Martinique as on the map. The app's St. Maarten key (MAF) uses the UN's Sint Maarten (SXM) figures.
 

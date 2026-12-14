@@ -11,7 +11,7 @@
     <script defer src="/static/vendor/leaflet/leaflet.js"></script>
     <script defer src="/static/movement.js?v=20261214-6"></script>
     <script defer src="/static/data/geography.js?v=2026-1"></script>
-    <script defer src="/static/comparison.js?v=20261214-9"></script>
+    <script defer src="/static/comparison.js?v=20261214-10"></script>
     <script defer src="/static/app.js?v={{ asset_versions.app }}"></script>
 </head>
 <body data-app-env="{{ app_env }}" data-api-base="{{ api_base }}">
@@ -83,16 +83,20 @@
             <div>
                 <span class="caption">Reachable</span>
                 <strong id="reachable"></strong> <span id="reachable-total"></span>
+                <small class="inclusive"><b id="reachable-inclusive"></b> incl. eVisa</small>
             </div>
             <div>
                 <span class="caption">World land area</span>
                 <strong id="area-share"></strong> <span id="area-total"></span>
+                <small class="inclusive"><b id="area-inclusive"></b> incl. eVisa</small>
             </div>
             <div>
                 <span class="caption">World population</span>
                 <strong id="population-share"></strong> <span id="population-total"></span>
+                <small class="inclusive"><b id="population-inclusive"></b> incl. eVisa</small>
             </div>
         </section>
+        <p id="coverage-guide" hidden>Standard coverage includes home, free movement, visa-free entry, visa on arrival and ETA/ESTA. The second figure adds eVisas.</p>
         <div class="dashboard">
             <section id="atlas" class="panel" aria-label="Passport access map">
                 <div class="map-header">
@@ -157,7 +161,7 @@
                 <label class="score-option"><input id="show-henley" type="checkbox" autocomplete="off">Show Henley score</label>
             </div>
         </div>
-        <p id="coverage-note" hidden>Land and population in reachable destinations, including home, as a share of the world. Estimates from <a href="https://population.un.org/wpp/" target="_blank" rel="noopener">UN World Population Prospects</a> (2026 projection).</p>
+        <p id="coverage-note" hidden><span></span> World shares use <a href="https://population.un.org/wpp/" target="_blank" rel="noopener">UN population and land estimates</a> for 2026.</p>
         <div class="panel">
             <div class="rank-line labels"><span>Rank</span><span>Passport</span><span class="rank-coverage" hidden>Land area</span><span class="rank-coverage" hidden>Population</span><span id="henley-heading" hidden>Henley score</span><span>Mobility score</span></div>
             <div id="rank-list"></div>

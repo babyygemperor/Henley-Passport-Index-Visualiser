@@ -216,20 +216,18 @@ function renderSelection() {
     if (!multiple) return;
     selection.forEach((code, index) => {
         const p = choices[code];
-        const card = span("", "compare-card " + comparison.accents[index]);
+        const card = document.createElement("div");
+        card.className = "compare-card " + comparison.accents[index];
         const name = span(p.name, "compare-name");
         name.title = p.name;
         const details = span("");
         details.append(name, span(inbound ? p.visitors + " with access" : "Mobility " + p.atlas + " · Rank #" + p.rank, "compare-stats"));
-        if (comparing && !inbound) {
-            details.append(span(p.reachable + " reachable", "compare-stats"),
-                span(share(p.area, "area") + " land · " + share(p.population, "population") + " population", "compare-stats"));
-        }
         const remove = document.createElement("button");
         remove.textContent = "×";
         remove.setAttribute("aria-label", "Remove " + p.name);
         remove.onclick = () => { location.hash = route(selection.filter(c => c !== code)); };
         card.append(flag(code), details, remove);
+        if (comparing && !inbound) card.append(coverageTable(p));
         toolbar.append(card);
         labels[comparison.accents[index]] = mobility ? code + " only" : "Best with " + code;
     });
@@ -239,7 +237,32 @@ function share(value, metric) {
     return Number.isFinite(value) ? percent.format(value / geographyData.world[metric]) : "Unavailable";
 }
 
+function coverageTable(passport) {
+    const table = document.createElement("table");
+    table.className = "compare-coverage";
+    table.setAttribute("aria-label", passport.name + " coverage");
+    const header = table.insertRow();
+    for (const label of ["", "Standard", "Incl. eVisa"]) {
+        const th = document.createElement("th");
+        th.scope = "col";
+        th.textContent = label;
+        header.append(th);
+    }
+    for (const [metric, label] of [["reachable", "Places"], ["area", "Land"], ["population", "People"]]) {
+        const row = table.insertRow();
+        const th = document.createElement("th");
+        th.scope = "row";
+        th.textContent = label;
+        row.append(th);
+        for (const totals of [passport, passport.withEVisa]) {
+            row.insertCell().textContent = metric === "reachable" ? totals.reachable : share(totals[metric], metric);
+        }
+    }
+    return table;
+}
+
 function renderCoverage() {
+    byId("coverage-guide").hidden = inbound;
     byId("coverage").hidden = inbound || comparing;
     byId("combined").hidden = !multiple || comparing;
     combined = null;
@@ -258,11 +281,13 @@ function renderCoverage() {
     const totals = combined || strongest;
     byId("reachable").textContent = totals.reachable;
     byId("reachable-total").textContent = "of " + countries.size;
+    byId("reachable-inclusive").textContent = totals.withEVisa.reachable;
     for (const metric of ["area", "population"]) {
         const value = totals[metric];
         const unit = metric === "area" ? " km²" : " people";
         const amount = byId(metric + "-total");
         byId(metric + "-share").textContent = share(value, metric);
+        byId(metric + "-inclusive").textContent = share(totals.withEVisa[metric], metric);
         amount.textContent = Number.isFinite(value) ? compact.format(value) + unit : "";
         amount.title = Number.isFinite(value) ? Math.round(value).toLocaleString("en") + " of " +
             Math.round(geographyData.world[metric]).toLocaleString("en") + unit : "";
@@ -369,6 +394,7 @@ function renderRankings() {
     const showHenley = byId("show-henley").checked;
     const showCoverage = byId("show-coverage").checked;
     byId("coverage-note").hidden = !showCoverage;
+    byId("coverage-note").querySelector("span").textContent = byId("coverage-guide").textContent;
     for (const heading of document.querySelectorAll(".labels .rank-coverage")) heading.hidden = !showCoverage;
     byId("henley-heading").hidden = !showHenley;
     const list = byId("rank-list");
@@ -381,8 +407,11 @@ function renderRankings() {
         link.append(span("#" + p.rank), name);
         if (showCoverage) {
             const coverage = span("", "rank-coverage-values");
-            coverage.append(span(share(p.area, "area"), "rank-coverage land"),
-                span(share(p.population, "population"), "rank-coverage people"));
+            for (const [metric, name] of [["area", "land"], ["population", "people"]]) {
+                const cell = span(share(p[metric], metric), "rank-coverage " + name);
+                cell.append(span(share(p.withEVisa[metric], metric) + " incl. eVisa", "inclusive"));
+                coverage.append(cell);
+            }
             link.append(coverage);
         }
         if (showHenley) link.append(span(p.score));
@@ -557,7 +586,8 @@ function showDetails(entry) {
         body.append(paragraph("The mobility score awards 2 points for freedom of movement and 1 for visa-free entry, visa on arrival or ETA / ESTA. Each route counts once. You can show the original Henley score in Rankings."));
         if (!inbound) {
             body.append(paragraph("Compare shows individual scores and rules side by side. Combine keeps the highest points per destination and shows the gain over the strongest passport. Home gives no points by itself, but another passport can score there."));
-            body.append(paragraph("Reachable destinations include home countries and any destination earning points. Land and population count each once, regardless of filters or map view. They do not affect your score."));
+            body.append(paragraph(byId("coverage-guide").textContent));
+            body.append(paragraph("Each percentage is the share of the world's land or population in those destinations. Each place counts once, even with multiple passports. Visa-required and restricted routes do not count. Neither coverage nor eVisas change the mobility score."));
             if (geographyData) {
                 const {world, year} = geographyData;
                 const source = document.createElement("a");
