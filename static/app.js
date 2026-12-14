@@ -1,847 +1,397 @@
-const appConfig = (() => {
-    const {dataset} = document.body;
+"use strict";
 
-    return {
-        apiBase: normalizeApiBase(dataset.apiBase || ""),
-        worldGeoJson: resolveAssetUrl(dataset.worldGeojson || "/static/world.geojson"),
-        flagRoot: ensureTrailingSlash(resolveAssetUrl(dataset.flagRoot || "/static/flags/"))
-    };
-})();
-
-const STATUS_META = {
-    "Selected passport": {
-        className: "self",
-        color: "#1fa8ff",
-        shortLabel: "Selected"
-    },
-    "Visa Free": {
-        className: "visa-free",
-        color: "#12a87d",
-        shortLabel: "Visa free"
-    },
-    "Pre-travel authorisation": {
-        className: "pre-travel-auth",
-        color: "#5e6ad2",
-        shortLabel: "ETA / ESTA"
-    },
-    "eVisa": {
-        className: "e-visa",
-        color: "#f0b44c",
-        shortLabel: "eVisa"
-    },
-    "Visa Required": {
-        className: "visa-required",
-        color: "#e45d5d",
-        shortLabel: "Visa required"
-    },
-    "No Data": {
-        className: "no-data",
-        color: "#8c96a9",
-        shortLabel: "No data"
-    }
+const byId = id => document.getElementById(id);
+const config = document.body.dataset;
+const dailyFeed = "https://raw.githubusercontent.com/babyygemperor/Henley-Passport-Index-Visualiser/passport-data/latest.json";
+const labels = {
+    "Visa Free": "Visa free",
+    "Visa on arrival": "Visa on arrival",
+    "Pre-travel authorisation": "ETA / ESTA",
+    "eVisa": "eVisa",
+    "Visa Required": "Visa required",
+    "Entry restricted": "Restricted"
 };
-
-const STATUS_ORDER = {
-    "Visa Free": 0,
-    "Pre-travel authorisation": 1,
-    "eVisa": 2,
-    "Visa Required": 3,
-    "No Data": 4
+const statusClass = {
+    "Visa Free": "free",
+    "Visa on arrival": "arrival",
+    "Pre-travel authorisation": "eta",
+    "eVisa": "electronic",
+    "Visa Required": "required",
+    "Entry restricted": "restricted",
+    "N/A": "home"
 };
+const categories = Object.keys(labels);
+const compareNames = (a, b) => a.name.localeCompare(b.name, "en");
+const normalize = text => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+const flagUrl = code => "/static/flags/flag_" + code + ".svg";
+const hour = 3600000;
+let snapshot, selected, ranking, countries, selectedFilter = "";
+let map, polygons, colours, activeRefresh = false, lastAttempt = 0;
+const picker = byId("select_country");
+const search = byId("destination-search");
+const filter = byId("filter");
 
-const COUNTRY_NAME_ALIASES = {
-    "Czech Republic": "Czechia",
-    "Saint Kitts and Nevis": "St. Kitts and Nevis",
-    "Saint Lucia": "St. Lucia",
-    "Saint Vincent and the Grenadines": "St. Vincent and the Grenadines",
-    "Sint Maarten": "St. Maarten",
-    "The Bahamas": "Bahamas",
-    "United States Virgin Islands": "US Virgin Islands"
-};
-
-const elements = {
-    form: document.getElementById("passport-form"),
-    select: document.getElementById("select_country"),
-    submitButton: document.getElementById("show-map-btn"),
-    themeToggle: document.getElementById("theme-toggle"),
-    passportCount: document.getElementById("passport-count"),
-    selectedCountryLabel: document.getElementById("selected-country-label"),
-    selectedScoreLabel: document.getElementById("selected-score-label"),
-    mapTitle: document.getElementById("map-title"),
-    summaryContent: document.getElementById("summary-content"),
-    listCount: document.getElementById("list-count"),
-    visaList: document.getElementById("visa-list")
-};
-
-let map = null;
-let geoJsonLayer = null;
-let countryRecords = [];
-let countries = [];
-let countrySet = new Set();
-let normalizedCountryLookup = new Map();
-let sourceCountryByCode = new Map();
-let worldGeoJsonPromise = null;
-let activeRequestId = 0;
-let currentMapState = {
-    selectedCountry: null,
-    visaData: []
-};
-
-function ensureTrailingSlash(value) {
-    return value.endsWith("/") ? value : `${value}/`;
+function readPreference(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
 }
 
-function getWindowOrigin() {
-    const origin = window.location?.origin;
-    return origin && origin !== "null" ? origin : "";
-}
-
-function normalizeApiBase(value = "") {
-    const trimmedValue = String(value || "").trim();
-    if (!trimmedValue) {
-        return "";
-    }
-
-    if (trimmedValue === "local" || trimmedValue === "same-origin") {
-        return "";
-    }
-
-    const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmedValue);
-    const looksLikeHost = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d+)?(?:\/.*)?$/i.test(trimmedValue);
-    const candidate = hasScheme
-        ? trimmedValue
-        : looksLikeHost
-            ? `http://${trimmedValue}`
-            : trimmedValue;
-
-    try {
-        return new URL(candidate).toString().replace(/\/$/, "");
-    } catch (error) {
-        console.warn("Invalid API base supplied, falling back to same-origin requests.", trimmedValue, error);
-        return "";
-    }
-}
-
-function resolveAssetUrl(value = "") {
-    const trimmedValue = String(value || "").trim();
-    if (!trimmedValue) {
-        return "";
-    }
-
-    try {
-        if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmedValue)) {
-            return new URL(trimmedValue).toString();
-        }
-
-        const origin = getWindowOrigin();
-        if (origin) {
-            return new URL(trimmedValue, `${origin}/`).toString();
-        }
-    } catch (error) {
-        console.warn("Invalid asset URL supplied.", trimmedValue, error);
-    }
-
-    return trimmedValue;
-}
-
-function buildUrl(path) {
-    if (!appConfig.apiBase) {
-        return path;
-    }
-
-    try {
-        return new URL(path, `${appConfig.apiBase}/`).toString();
-    } catch (error) {
-        console.error("Failed to build request URL.", {path, apiBase: appConfig.apiBase, error});
-        throw error;
-    }
-}
-
-function getThemeColor(variableName, fallback) {
-    const value = getComputedStyle(document.documentElement).getPropertyValue(variableName).trim();
-    return value || fallback;
-}
-
-function normalizeCountryCode(value = "") {
-    return String(value || "").trim().toUpperCase();
-}
-
-function normalizeCountryName(value = "") {
-    return value
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .toLowerCase()
-        .replace(/\([^)]*\)/g, " ")
-        .replace(/^the\s+/, "")
-        .replace(/\bsaint\b/g, "st")
-        .replace(/[.'&,/\\-]/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-}
-
-function escapeHtml(value = "") {
-    return String(value).replace(/[&<>"']/g, (character) => {
-        const entityMap = {
-            "&": "&amp;",
-            "<": "&lt;",
-            ">": "&gt;",
-            '"': "&quot;",
-            "'": "&#39;"
-        };
-        return entityMap[character];
-    });
+function savePreference(key, value) {
+    try { localStorage.setItem(key, value); } catch { /* Private browsing can disable storage. */ }
 }
 
 function setTheme(theme) {
     document.documentElement.dataset.theme = theme;
-    elements.themeToggle.textContent = theme === "dark" ? "Use light theme" : "Use dark theme";
+    const dark = theme === "dark";
+    byId("theme-toggle").querySelector("use").setAttribute("href", dark ? "#sun" : "#moon");
+    byId("theme-toggle").title = dark ? "Use light theme" : "Use dark theme";
+    const style = getComputedStyle(document.documentElement);
+    colours = Object.fromEntries([...Object.values(statusClass), "unknown", "border", "ink"]
+        .map(key => [key, style.getPropertyValue("--" + key).trim()]));
+    polygons?.setStyle(mapStyle);
 }
 
-function initializeTheme() {
-    const storedTheme = localStorage.getItem("themePreference");
-    const systemTheme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-
-    setTheme(storedTheme || systemTheme);
-
-    if (window.matchMedia) {
-        const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-        const handleSystemChange = (event) => {
-            if (!localStorage.getItem("themePreference")) {
-                setTheme(event.matches ? "dark" : "light");
-            }
-        };
-
-        if (typeof mediaQuery.addEventListener === "function") {
-            mediaQuery.addEventListener("change", handleSystemChange);
-        } else if (typeof mediaQuery.addListener === "function") {
-            mediaQuery.addListener(handleSystemChange);
-        }
+function validate(data) {
+    const {passports, destinations, types, checked} = data;
+    const codePattern = /^[A-Z]{3}$/;
+    if ((checked !== null && !Number.isFinite(Date.parse(checked))) || !Array.isArray(destinations)
+        || destinations.length < 227 || Object.keys(passports).length < 199) throw Error("Incomplete dataset");
+    const codes = destinations.map(([code, name]) => {
+        if (!codePattern.test(code) || !name || typeof name !== "string") throw Error("Invalid destination");
+        return code;
+    });
+    if (new Set(codes).size !== codes.length) throw Error("Duplicate destination");
+    for (const [code, {name, access, score}] of Object.entries(passports)) {
+        if (!codePattern.test(code) || !name || typeof name !== "string"
+            || !Number.isInteger(score) || score < 0 || score >= codes.length
+            || typeof access !== "string" || access.length !== codes.length
+            || types[access[codes.indexOf(code)]] !== "N/A"
+            || [...access].some(key => !Object.hasOwn(statusClass, types[key]))) throw Error("Invalid passport");
     }
+    return data;
 }
 
-function toggleTheme() {
-    const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    localStorage.setItem("themePreference", nextTheme);
-    setTheme(nextTheme);
-
-    if (map !== null) {
-        renderMap(currentMapState.selectedCountry, currentMapState.visaData).catch((error) => {
-            console.error(error);
-        });
-    }
+async function fetchSnapshot(url) {
+    const response = await fetch(url, {cache: "no-store", signal: AbortSignal.timeout(12000)});
+    if (!response.ok) throw Error("Data unavailable");
+    return validate(await response.json());
 }
 
-function normalizeCountryRecord(record) {
-    if (typeof record === "string") {
-        return {
-            name: record.trim(),
-            code: ""
-        };
-    }
-
-    const name = String(record?.name || record?.country || record?.Origin || "").trim();
-    const code = normalizeCountryCode(
-        record?.code ||
-        record?.country_A3 ||
-        record?.origin_A3 ||
-        record?.originCode ||
-        record?.["Origin Code"]
-    );
-
-    return {name, code};
-}
-
-function normalizeVisaEntry(entry = {}) {
-    const country = String(entry.country || entry.Destination || "").trim();
-    const countryCode = normalizeCountryCode(entry.country_A3 || entry["Destination Code"] || entry.destinationCode);
-    const originCode = normalizeCountryCode(entry.origin_A3 || entry["Origin Code"] || entry.originCode);
-    const status = String(entry.status || entry.Requirement || entry.requirement || "No Data").trim() || "No Data";
-
-    return {
-        ...entry,
-        country,
-        country_A3: countryCode,
-        status,
-        origin_A3: originCode,
-        "Origin Code": originCode
-    };
-}
-
-function getDisplayStatus(entry, selectedCountry) {
-    if (!entry) {
-        return "No Data";
-    }
-
-    const entryCountry = resolveCountryName(entry.country, entry.country_A3) || entry.country;
-    if (entryCountry === selectedCountry) {
-        return "Selected passport";
-    }
-
-    if (
-        entry.status === "Visa Free" ||
-        entry.status === "Pre-travel authorisation" ||
-        entry.status === "eVisa" ||
-        entry.status === "Visa Required"
-    ) {
-        return entry.status;
-    }
-
-    return "No Data";
-}
-
-function getFlagUrl(code) {
-    return code ? `${appConfig.flagRoot}flag_${code}.svg` : "";
-}
-
-function rebuildCountryLookup() {
-    normalizedCountryLookup = new Map();
-    sourceCountryByCode = new Map();
-
-    for (const record of countryRecords) {
-        normalizedCountryLookup.set(normalizeCountryName(record.name), record.name);
-
-        if (record.code) {
-            sourceCountryByCode.set(record.code, record.name);
-        }
-    }
-
-    for (const [alias, canonical] of Object.entries(COUNTRY_NAME_ALIASES)) {
-        if (countrySet.has(canonical)) {
-            normalizedCountryLookup.set(normalizeCountryName(alias), canonical);
-        }
-    }
-}
-
-function resolveCountryName(countryName, countryCode = "") {
-    const normalizedCode = normalizeCountryCode(countryCode);
-    if (normalizedCode && sourceCountryByCode.has(normalizedCode)) {
-        return sourceCountryByCode.get(normalizedCode);
-    }
-
-    if (!countryName) {
-        return null;
-    }
-
-    if (countrySet.has(countryName)) {
-        return countryName;
-    }
-
-    const aliasMatch = COUNTRY_NAME_ALIASES[countryName];
-    if (aliasMatch && countrySet.has(aliasMatch)) {
-        return aliasMatch;
-    }
-
-    return normalizedCountryLookup.get(normalizeCountryName(countryName)) || null;
-}
-
-function metricCardMarkup(label, count, className, note) {
-    return `
-        <article class="metric-card">
-            <span class="metric-label">
-                <span class="metric-dot ${className}"></span>
-                ${label}
-            </span>
-            <strong class="metric-value">${count}</strong>
-            <span class="metric-note">${note}</span>
-        </article>
-    `;
-}
-
-function updateHeaderStats(country = "None", score = "--") {
-    elements.selectedCountryLabel.textContent = country;
-    elements.selectedScoreLabel.textContent = score;
-    elements.mapTitle.textContent = country === "None" ? "World map" : `${country} passport access`;
-}
-
-function renderSummaryPlaceholder(title, copy) {
-    elements.summaryContent.className = "summary-placeholder";
-    elements.summaryContent.innerHTML = `
-        <div>
-            <p class="panel-eyebrow">Passport Summary</p>
-            <h2 class="panel-title">${escapeHtml(title)}</h2>
-            <p class="summary-copy">${escapeHtml(copy)}</p>
-        </div>
-    `;
-}
-
-function renderListPlaceholder(message) {
-    elements.visaList.innerHTML = `
-        <div class="list-empty">
-            <p>${escapeHtml(message)}</p>
-        </div>
-    `;
-}
-
-function sortVisaEntries(selectedCountry, left, right) {
-    const leftStatus = getDisplayStatus(left, selectedCountry);
-    const rightStatus = getDisplayStatus(right, selectedCountry);
-
-    if (STATUS_ORDER[leftStatus] !== STATUS_ORDER[rightStatus]) {
-        return STATUS_ORDER[leftStatus] - STATUS_ORDER[rightStatus];
-    }
-
-    return left.country.localeCompare(right.country);
-}
-
-function countStatuses(visaData, selectedCountry) {
-    const counts = {
-        "Visa Free": 0,
-        "Pre-travel authorisation": 0,
-        "eVisa": 0,
-        "Visa Required": 0,
-        "No Data": 0
-    };
-
-    for (const entry of visaData) {
-        const status = getDisplayStatus(entry, selectedCountry);
-        if (status === "Selected passport") {
-            continue;
-        }
-        counts[status] += 1;
-    }
-
-    return counts;
-}
-
-function renderSummary(visaData, selectedCountry, visaFreeScore) {
-    const counts = countStatuses(visaData, selectedCountry);
-    const destinationCount = Object.values(counts).reduce((sum, count) => sum + count, 0);
-    const originCode = visaData[0] ? visaData[0].origin_A3 : "";
-    const flagMarkup = originCode
-        ? `<img src="${escapeHtml(getFlagUrl(originCode))}" alt="${escapeHtml(selectedCountry)} flag">`
-        : `<span class="flag-fallback">${escapeHtml(selectedCountry.slice(0, 2).toUpperCase())}</span>`;
-
-    elements.summaryContent.className = "";
-    elements.summaryContent.innerHTML = `
-        <div class="country-summary-head">
-            <div class="flag-frame">
-                ${flagMarkup}
-            </div>
-            <div>
-                <p class="panel-eyebrow">Selected Passport</p>
-                <div class="summary-heading-row">
-                    <h2 class="summary-country">${escapeHtml(selectedCountry)}</h2>
-                    <span class="score-badge">Score ${escapeHtml(visaFreeScore)}</span>
-                </div>
-                <p class="summary-copy">
-                    The current dataset covers ${destinationCount} destinations. Entry requirements are grouped by
-                    access type in the breakdown below.
-                </p>
-            </div>
-        </div>
-        <div class="summary-metrics">
-            ${metricCardMarkup("Visa free", counts["Visa Free"], "visa-free", "Direct entry")}
-            ${metricCardMarkup("ETA / ESTA", counts["Pre-travel authorisation"], "pre-travel-auth", "Pre-travel clearance")}
-            ${metricCardMarkup("eVisa", counts["eVisa"], "e-visa", "Government eVisa")}
-            ${metricCardMarkup("Visa required", counts["Visa Required"], "visa-required", "Visa before travel")}
-            ${metricCardMarkup("No data", counts["No Data"], "no-data", "Unclassified")}
-        </div>
-    `;
-}
-
-function renderVisaList(visaData, selectedCountry) {
-    const entries = visaData
-        .filter((entry) => {
-            if (!entry.country) {
-                return false;
-            }
-
-            const entryCountry = resolveCountryName(entry.country, entry.country_A3) || entry.country;
-            return entryCountry !== selectedCountry;
-        })
-        .sort((left, right) => sortVisaEntries(selectedCountry, left, right));
-
-    elements.listCount.textContent = `${entries.length} destinations`;
-    elements.visaList.innerHTML = "";
-
-    if (!entries.length) {
-        renderListPlaceholder("No destinations were returned for this passport.");
+function showDate() {
+    const stamp = byId("freshness");
+    if (!snapshot?.checked) {
+        stamp.textContent = "Check date unavailable";
+        stamp.classList.add("delayed");
         return;
     }
-
-    const fragment = document.createDocumentFragment();
-
-    for (const entry of entries) {
-        const status = getDisplayStatus(entry, selectedCountry);
-        const statusMeta = STATUS_META[status];
-        const button = document.createElement("button");
-        const targetCountry = resolveCountryName(entry.country, entry.country_A3);
-        const canNavigate = Boolean(targetCountry);
-        const flagMarkup = entry.country_A3
-            ? `<img class="country-flag" src="${escapeHtml(getFlagUrl(entry.country_A3))}" alt="${escapeHtml(entry.country)} flag">`
-            : `<span class="country-flag country-flag-fallback">${escapeHtml(entry.country.slice(0, 2).toUpperCase())}</span>`;
-
-        button.type = "button";
-        button.className = "visa-list-item";
-        button.disabled = !canNavigate;
-
-        if (canNavigate) {
-            button.addEventListener("click", () => fetchCountryData(targetCountry));
-        }
-
-        button.innerHTML = `
-            <span class="destination-meta">
-                ${flagMarkup}
-                <span class="country-copy">
-                    <span class="country-name">${escapeHtml(entry.country)}</span>
-                    <span class="country-hint">${canNavigate ? "Open this passport" : "Not available as a source passport"}</span>
-                </span>
-            </span>
-            <span class="status-pill ${statusMeta.className}">${statusMeta.shortLabel}</span>
-        `;
-
-        fragment.appendChild(button);
-    }
-
-    elements.visaList.appendChild(fragment);
+    const date = new Date(snapshot.checked);
+    const stale = Date.now() - date.getTime() > 30 * hour;
+    stamp.classList.toggle("delayed", stale);
+    stamp.textContent = (stale ? "Update delayed · " : "Checked ") +
+        date.toLocaleDateString("en-GB", {day: "numeric", month: "short", year: "numeric"});
+    stamp.title = "Last successful Henley fetch · " + date.toLocaleString();
 }
 
-function buildFeatureStyle(feature, selectedCountry, dataByCode) {
-    const featureCode = normalizeCountryCode(feature.properties.ISO_A3);
-    const targetCountry = resolveCountryName(feature.properties.ADMIN, featureCode);
-    const isNavigable = Boolean(targetCountry);
-
-    if (!selectedCountry) {
-        return {
-            fillColor: isNavigable
-                ? getThemeColor("--map-selectable", "#c6cfdd")
-                : getThemeColor("--map-neutral", "#e0e5ec"),
-            color: isNavigable ? "rgba(18, 31, 59, 0.52)" : "rgba(18, 31, 59, 0.2)",
-            weight: isNavigable ? 0.9 : 0.55,
-            fillOpacity: isNavigable ? 0.84 : 0.56
-        };
-    }
-
-    const entry = dataByCode.get(featureCode);
-    const status = getDisplayStatus(entry, selectedCountry);
-    const color = STATUS_META[status].color;
-
-    return {
-        fillColor: color,
-        color: isNavigable ? "rgba(18, 31, 59, 0.58)" : "rgba(18, 31, 59, 0.24)",
-        weight: status === "Selected passport" ? 1.35 : 0.7,
-        fillOpacity: status === "No Data" ? 0.5 : status === "Selected passport" ? 0.9 : 0.8
-    };
-}
-
-function getFallbackFeatureStyle(selectedCountry = null) {
-    if (!selectedCountry) {
-        return {
-            fillColor: getThemeColor("--map-neutral", "#e0e5ec"),
-            color: "rgba(18, 31, 59, 0.2)",
-            weight: 0.55,
-            fillOpacity: 0.56
-        };
-    }
-
-    return {
-        fillColor: STATUS_META["No Data"].color,
-        color: "rgba(18, 31, 59, 0.24)",
-        weight: 0.7,
-        fillOpacity: 0.5
-    };
-}
-
-function buildFeatureHoverStyle(feature, selectedCountry, dataByCode) {
-    const baseStyle = buildFeatureStyle(feature, selectedCountry, dataByCode);
-
-    return {
-        ...baseStyle,
-        color: getThemeColor("--accent-strong", "#2147aa"),
-        weight: (baseStyle.weight || 0.7) + 0.55,
-        fillOpacity: Math.min(0.96, (baseStyle.fillOpacity || 0.8) + 0.08)
-    };
-}
-
-function ensureMap() {
-    if (map !== null) {
-        return map;
-    }
-
-    map = L.map("map-container", {
-        center: [20, 10],
-        zoom: 2.15,
-        minZoom: 2,
-        zoomSnap: 0.25,
-        maxBounds: [[-80, -185], [85, 185]],
-        maxBoundsViscosity: 0.6,
-        worldCopyJump: false,
-        zoomControl: false,
-        attributionControl: false
+function useData(data) {
+    if (snapshot?.checked && (!data.checked || Date.parse(data.checked) <= Date.parse(snapshot.checked))) return;
+    snapshot = data;
+    showDate();
+    ranking = Object.entries(data.passports).map(([code, record]) => ({code, ...record}))
+        .sort((a, b) => b.score - a.score || compareNames(a, b));
+    let rank = 0;
+    ranking.forEach((passport, i) => {
+        if (passport.score !== ranking[i - 1]?.score) rank++;
+        passport.rank = rank;
     });
-
-    L.control.zoom({position: "bottomright"}).addTo(map);
-
-    return map;
+    picker.replaceChildren(...[...ranking].sort(compareNames).map(p => new Option(p.name, p.code)));
+    renderRoute();
 }
 
-function loadWorldGeoJson() {
-    if (!worldGeoJsonPromise) {
-        worldGeoJsonPromise = fetch(appConfig.worldGeoJson).then((response) => {
-            if (!response.ok) {
-                throw new Error("Could not load map geometry.");
-            }
-            return response.json();
-        });
-    }
-
-    return worldGeoJsonPromise;
-}
-
-async function renderMap(selectedCountry, visaData) {
-    ensureMap();
-    currentMapState = {
-        selectedCountry,
-        visaData: visaData || []
-    };
-
-    if (geoJsonLayer !== null) {
-        geoJsonLayer.remove();
-        geoJsonLayer = null;
-    }
-
-    const dataByCode = new Map(
-        (visaData || [])
-            .filter((entry) => entry && entry.country_A3)
-            .map((entry) => [normalizeCountryCode(entry.country_A3), entry])
-    );
-    const geoJsonData = await loadWorldGeoJson();
-
-    geoJsonLayer = L.geoJSON(geoJsonData, {
-        interactive: true,
-        style(feature) {
-            try {
-                return buildFeatureStyle(feature, selectedCountry, dataByCode);
-            } catch (error) {
-                console.warn("Failed to build feature style.", {
-                    country: selectedCountry || "(initial map)",
-                    featureName: feature?.properties?.ADMIN,
-                    featureCode: feature?.properties?.ISO_A3,
-                    error
-                });
-                return getFallbackFeatureStyle(selectedCountry);
-            }
-        },
-        onEachFeature(feature, layer) {
-            try {
-                const mapCountryName = feature.properties.ADMIN;
-                const targetCountry = resolveCountryName(mapCountryName, feature.properties.ISO_A3);
-
-                layer.bindTooltip(targetCountry || mapCountryName, {
-                    sticky: true,
-                    direction: "auto",
-                    offset: [0, -4]
-                });
-
-                if (targetCountry) {
-                    layer.on("mouseover", () => {
-                        try {
-                            map.getContainer().style.cursor = "pointer";
-                            layer.setStyle(buildFeatureHoverStyle(feature, selectedCountry, dataByCode));
-                            if (typeof layer.bringToFront === "function") {
-                                layer.bringToFront();
-                            }
-                        } catch (error) {
-                            console.warn("Failed to apply hover style.", {
-                                country: selectedCountry || "(initial map)",
-                                featureName: feature?.properties?.ADMIN,
-                                featureCode: feature?.properties?.ISO_A3,
-                                error
-                            });
-                        }
-                    });
-                    layer.on("mouseout", () => {
-                        map.getContainer().style.cursor = "";
-                        if (geoJsonLayer !== null) {
-                            geoJsonLayer.resetStyle(layer);
-                        }
-                    });
-                    layer.on("click", () => fetchCountryData(targetCountry));
-                }
-            } catch (error) {
-                console.warn("Failed to attach feature interactions.", {
-                    country: selectedCountry || "(initial map)",
-                    featureName: feature?.properties?.ADMIN,
-                    featureCode: feature?.properties?.ISO_A3,
-                    error
-                });
-            }
-        }
-    }).addTo(map);
-
-    requestAnimationFrame(() => {
-        map.setView([20, 10], 2.15, {animate: false});
-        map.invalidateSize();
-    });
-}
-
-function setLoadingState(isLoading) {
-    elements.submitButton.disabled = isLoading;
-    elements.submitButton.textContent = isLoading ? "Loading..." : "Update view";
-}
-
-async function postJson(path, payload) {
-    const response = await fetch(buildUrl(path), {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify(payload)
-    });
-
-    if (!response.ok) {
-        throw new Error(`Request failed for ${path}`);
-    }
-
-    return response.json();
-}
-
-async function postText(path, payload, fallbackValue = "0") {
+async function refresh() {
+    if (activeRefresh) return;
+    activeRefresh = true;
+    lastAttempt = Date.now();
+    const notice = byId("notice");
     try {
-        const response = await fetch(buildUrl(path), {
-            method: "POST",
-            headers: {"Content-Type": "application/json"},
-            body: JSON.stringify(payload)
-        });
-
-        if (!response.ok) {
-            return fallbackValue;
-        }
-
-        const value = (await response.text()).trim();
-        return value || fallbackValue;
-    } catch (error) {
-        return fallbackValue;
-    }
-}
-
-async function fetchCountryData(country = null) {
-    const selectedCountry = country || elements.select.value;
-    const requestId = ++activeRequestId;
-
-    if (!selectedCountry) {
-        return;
-    }
-
-    elements.select.value = selectedCountry;
-    updateHeaderStats(selectedCountry, "--");
-    renderSummaryPlaceholder(`Loading ${selectedCountry}`, "Preparing the map and destination breakdown.");
-    renderListPlaceholder("Loading destination breakdown...");
-    elements.listCount.textContent = "Loading...";
-    setLoadingState(true);
-
-    let loadPhase = "request";
-
-    try {
-        const payload = {country: selectedCountry};
-        const [rawVisaData, visaFreeScore] = await Promise.all([
-            postJson("/country", payload),
-            postText("/score", payload)
-        ]);
-        const visaData = Array.isArray(rawVisaData)
-            ? rawVisaData.map((entry) => normalizeVisaEntry(entry))
-            : [];
-
-        if (requestId !== activeRequestId) {
-            return;
-        }
-
-        if (!Array.isArray(visaData) || visaData.length === 0) {
-            throw new Error(`No visa data returned for ${selectedCountry}`);
-        }
-
-        loadPhase = "summary";
-        renderSummary(visaData, selectedCountry, visaFreeScore);
-
-        loadPhase = "list";
-        renderVisaList(visaData, selectedCountry);
-
-        loadPhase = "map";
-        try {
-            await renderMap(selectedCountry, visaData);
-        } catch (mapError) {
-            console.error("Failed to render selected passport map.", {
-                country: selectedCountry,
-                apiBase: appConfig.apiBase || "(same-origin)",
-                error: mapError
+        if (config.fallback) {
+            // The release copy and the last successful fetch also work during a feed outage.
+            if (!snapshot) {
+                try { useData(validate(JSON.parse(readPreference("passportSnapshot")))); } catch {}
+            }
+            const urls = [dailyFeed, config.fallback];
+            const [live] = await Promise.allSettled(urls.map(async url => {
+                const data = await fetchSnapshot(url);
+                if (!data.checked) throw Error("Missing check date");
+                useData(data);
+            }));
+            if (!snapshot) throw Error("No usable snapshot");
+            savePreference("passportSnapshot", JSON.stringify(snapshot));
+            if (live.status === "rejected") throw live.reason;
+        } else {
+            const base = config.apiBase === "same-origin" ? "" : config.apiBase.replace(/\/$/, "");
+            const data = await fetchSnapshot(base + "/dataset").catch(error => {
+                if (!base) throw error;
+                return fetchSnapshot(dailyFeed);
             });
-
-            try {
-                await renderMap(null, []);
-            } catch (fallbackMapError) {
-                console.error("Failed to render fallback map.", {
-                    country: selectedCountry,
-                    apiBase: appConfig.apiBase || "(same-origin)",
-                    error: fallbackMapError
-                });
-            }
+            useData(data);
         }
-
-        loadPhase = "header";
-        updateHeaderStats(selectedCountry, visaFreeScore);
+        notice.hidden = true;
     } catch (error) {
-        console.error("Failed to load passport data.", {
-            country: selectedCountry,
-            apiBase: appConfig.apiBase || "(same-origin)",
-            phase: loadPhase,
-            error
-        });
-        updateHeaderStats(selectedCountry, "--");
-        renderSummaryPlaceholder("Could not load this passport", "Please try another country or retry in a moment.");
-        renderListPlaceholder("The destination list could not be loaded.");
-        elements.listCount.textContent = "Unavailable";
+        console.warn("Refresh failed", error);
+        notice.textContent = snapshot ? "Daily update unavailable. Showing the last saved data. " : "Unable to load passport data. ";
+        const retry = document.createElement("button");
+        retry.textContent = "Retry";
+        retry.onclick = refresh;
+        notice.append(retry);
+        notice.hidden = false;
     } finally {
-        setLoadingState(false);
+        showDate();
+        activeRefresh = false;
     }
 }
 
-async function loadCountries() {
-    const response = await fetch(buildUrl("/countries"));
-
-    if (!response.ok) {
-        throw new Error("Could not load the country list.");
-    }
-
-    const payload = await response.json();
-    countryRecords = (Array.isArray(payload) ? payload : [])
-        .map((record) => normalizeCountryRecord(record))
-        .filter((record) => record.name)
-        .sort((left, right) => left.name.localeCompare(right.name));
-    countries = countryRecords.map((record) => record.name);
-    countrySet = new Set(countries);
-    rebuildCountryLookup();
-    elements.passportCount.textContent = String(countries.length);
-
-    const fragment = document.createDocumentFragment();
-    for (const record of countryRecords) {
-        fragment.appendChild(new Option(record.name, record.name));
-    }
-
-    elements.select.appendChild(fragment);
+function goToPassport(code) {
+    if (snapshot.passports[code]) location.hash = code;
 }
 
-async function initializeApp() {
-    initializeTheme();
-    updateHeaderStats();
-    ensureMap();
+function renderRoute() {
+    if (!snapshot) return;
+    const rankings = location.hash === "#rankings";
+    byId("explorer").hidden = rankings;
+    byId("ranking-view").hidden = !rankings;
+    byId("explore").setAttribute("aria-current", rankings ? "false" : "page");
+    byId("rankings").setAttribute("aria-current", rankings ? "page" : "false");
+    if (rankings) {
+        renderRankings();
+        return;
+    }
+    const requested = location.hash.slice(1).toUpperCase();
+    const code = [requested, readPreference("passport"), "DEU"].find(c => Object.hasOwn(snapshot.passports, c)) || ranking[0].code;
+    if (requested !== code) history.replaceState(null, "", "#" + code);
+    if (selected !== code) {
+        selectedFilter = "";
+        search.value = "";
+        selected = code;
+    }
+    savePreference("passport", code);
+    byId("explore").href = "#" + code;
+    const passport = ranking.find(p => p.code === code);
+    picker.value = code;
+    byId("flag").src = flagUrl(code);
+    byId("selected-country-label").textContent = passport.name;
+    byId("home-label").textContent = passport.name;
+    byId("selected-score-label").textContent = passport.score;
+    byId("score-total").textContent = "/ " + (snapshot.destinations.length - 1);
+    byId("rank").textContent = "#" + passport.rank;
+    byId("rank-total").textContent = "of " + ranking.length;
+    countries = new Map(snapshot.destinations.map(([id, name], i) => [id, {
+        code: id, name: snapshot.passports[id]?.name || name, status: snapshot.types[passport.access[i]]
+    }]));
+    renderCategories();
+    applyFilter(selectedFilter);
+    if (!map) drawMap();
+}
 
-    elements.themeToggle.addEventListener("click", toggleTheme);
-    elements.form.addEventListener("submit", (event) => {
-        event.preventDefault();
-        fetchCountryData();
+function flag(code) {
+    const img = document.createElement("img");
+    img.className = "flag";
+    img.alt = "";
+    img.loading = "lazy";
+    img.src = flagUrl(code);
+    img.onerror = () => { img.style.visibility = "hidden"; };
+    return img;
+}
+
+function span(content, className = "") {
+    const node = document.createElement("span");
+    node.textContent = content;
+    node.className = className;
+    return node;
+}
+
+function renderRankings() {
+    const query = normalize(byId("rank-search").value);
+    const list = byId("rank-list");
+    const rows = ranking.filter(p => normalize(p.name + " " + p.code).includes(query)).map(p => {
+        const link = document.createElement("a");
+        link.href = "#" + p.code;
+        link.className = "rank-line";
+        const name = span("", "country");
+        name.append(flag(p.code), p.name);
+        link.append(span("#" + p.rank), name, span(p.score));
+        return link;
     });
+    list.replaceChildren(...(rows.length ? rows : [span("No matching passports", "empty")]));
+}
 
-    try {
-        await loadCountries();
-        await renderMap(null, []);
-    } catch (error) {
-        console.error("Failed to initialize app.", {
-            apiBase: appConfig.apiBase || "(same-origin)",
-            worldGeoJson: appConfig.worldGeoJson,
-            error
-        });
-        renderSummaryPlaceholder("Country list unavailable", "The app could not fetch the available passports.");
-        renderListPlaceholder("The passport list could not be loaded.");
-        elements.listCount.textContent = "Unavailable";
+function renderCategories() {
+    const distribution = byId("distribution");
+    const buttons = byId("categories");
+    buttons.replaceChildren();
+    distribution.replaceChildren();
+    filter.replaceChildren(new Option("All requirements", ""));
+    for (const status of categories) {
+        const count = [...countries.values()].filter(d => d.status === status).length;
+        if (status === "Entry restricted" && !count) continue;
+        const segment = span("", statusClass[status]);
+        segment.style.flexGrow = count;
+        if (count) distribution.append(segment);
+        const button = document.createElement("button");
+        button.dataset.status = status;
+        button.append(span("", "dot " + statusClass[status]), span(labels[status]), span(count, "value"));
+        button.onclick = () => applyFilter(selectedFilter === status ? "" : status);
+        buttons.append(button);
+        filter.add(new Option(labels[status], status));
     }
 }
 
-document.addEventListener("DOMContentLoaded", initializeApp);
+function applyFilter(status) {
+    filter.value = status;
+    selectedFilter = filter.value;
+    const chip = byId("active-filter");
+    chip.hidden = !selectedFilter;
+    chip.textContent = labels[selectedFilter] + "  ×";
+    for (const btn of byId("categories").children) {
+        btn.setAttribute("aria-pressed", btn.dataset.status === selectedFilter);
+    }
+    polygons?.setStyle(mapStyle);
+    renderDestinations();
+}
+
+function renderDestinations() {
+    const query = normalize(search.value);
+    const entries = [...countries.values()].filter(d => d.code !== selected
+        && (!selectedFilter || d.status === selectedFilter)
+        && normalize(d.name + " " + d.code).includes(query)).sort(compareNames);
+    byId("list-count").textContent = entries.length;
+    const list = byId("visa-list");
+    const fragment = document.createDocumentFragment();
+    for (const {code, name, status} of entries) {
+        const row = document.createElement(snapshot.passports[code] ? "a" : "div");
+        row.className = "destination";
+        if (snapshot.passports[code]) {
+            row.href = "#" + code;
+            row.title = "View " + name + " passport";
+        }
+        const badge = span("", "badge " + statusClass[status]);
+        badge.append(span("", "dot"), labels[status]);
+        row.append(flag(code), span(name, "name"), badge);
+        fragment.append(row);
+    }
+    if (!entries.length) fragment.append(span("No matching destinations", "empty"));
+    list.replaceChildren(fragment);
+    list.scrollTop = 0;
+}
+
+function mapStyle(feature) {
+    const entry = countries.get(feature.properties.ISO_A3);
+    const home = entry?.code === selected;
+    const muted = selectedFilter && !home && entry?.status !== selectedFilter;
+    return {
+        fillColor: colours[statusClass[entry?.status] || "unknown"],
+        fillOpacity: muted ? 0.15 : 1,
+        color: home ? colours.ink : colours.border,
+        weight: home ? 1.5 : 0.65
+    };
+}
+
+function attachCountry(feature, layer) {
+    const code = feature.properties.ISO_A3;
+    layer.bindTooltip(() => {
+        const item = countries.get(code);
+        const tip = span(item?.name || feature.properties.ADMIN);
+        tip.append(span(item ? labels[item.status] || "Selected passport" : "No data", "tooltip-status"));
+        return tip;
+    }, {sticky: true, direction: "top"});
+    layer.on("mouseover", () => layer.setStyle({color: colours.ink, weight: 1.5, fillOpacity: 1}));
+    layer.on("mouseout", () => layer.setStyle(mapStyle(feature)));
+    layer.on("click", () => goToPassport(code));
+    layer.on("add", () => {
+        const el = layer.getElement();
+        el.dataset.code = code;
+        if (!snapshot.passports[code]) el.style.cursor = "default";
+    });
+}
+
+function fitMap() {
+    map.invalidateSize({animate: false, pan: false});
+    const bounds = [[-57, -180], [84, 180]];
+    const narrow = map.getSize().x < 730;
+    map.setMinZoom(0);
+    map.fitBounds(bounds, {animate: false, paddingTopLeft: [6, 8], paddingBottomRight: [6, narrow ? 46 : 8]});
+    map.setMinZoom(map.getZoom());
+}
+
+async function drawMap() {
+    const retry = byId("retry-map");
+    retry.hidden = true;
+    try {
+        if (!map) {
+            map = L.map("map-container", {
+                zoomControl: false, attributionControl: false, zoomSnap: 0,
+                maxZoom: 8, minZoom: 0, scrollWheelZoom: false,
+                maxBounds: [[-85, -190], [85, 190]], maxBoundsViscosity: 1
+            });
+            fitMap();
+            new ResizeObserver(() => {
+                if (!byId("explorer").hidden) fitMap();
+            }).observe(map.getContainer());
+            byId("zoom-in").onclick = () => map.zoomIn();
+            byId("zoom-out").onclick = () => map.zoomOut();
+            byId("reset-map").onclick = fitMap;
+        }
+        const response = await fetch("/static/countries.geojson");
+        if (!response.ok) throw Error("Missing boundaries");
+        polygons = L.geoJSON(await response.json(), {style: mapStyle, onEachFeature: attachCountry}).addTo(map);
+    } catch (error) {
+        console.error("Map unavailable", error);
+        retry.hidden = false;
+    }
+}
+
+function expandMap(expand) {
+    document.body.classList.toggle("expanded", expand);
+    const button = byId("expand-map");
+    button.setAttribute("aria-label", button.title = expand ? "Close expanded map" : "Expand map");
+    button.querySelector("use").setAttribute("href", expand ? "#close" : "#expand");
+    document.querySelector("header").inert = expand;
+    for (const el of document.querySelectorAll(".toolbar,.destinations,footer")) el.inert = expand;
+}
+
+const scheme = matchMedia("(prefers-color-scheme: dark)");
+const systemTheme = () => scheme.matches ? "dark" : "light";
+setTheme(readPreference("themePreference") || systemTheme());
+scheme.addEventListener("change", () => {
+    if (!readPreference("themePreference")) setTheme(systemTheme());
+});
+byId("theme-toggle").onclick = () => {
+    const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    setTheme(theme);
+    savePreference("themePreference", theme);
+};
+byId("retry-map").onclick = drawMap;
+byId("expand-map").onclick = () => expandMap(!document.body.classList.contains("expanded"));
+window.addEventListener("keydown", event => { if (event.key === "Escape") expandMap(false); });
+byId("share-link").onclick = async () => {
+    const url = new URL(location.href);
+    url.hash = selected;
+    try {
+        await navigator.clipboard.writeText(url.href);
+        const label = byId("share-link").querySelector("span");
+        label.textContent = "Copied";
+        setTimeout(() => { label.textContent = "Copy link"; }, 2000);
+    } catch { window.prompt("Copy passport link", url.href); }
+};
+picker.onchange = () => goToPassport(picker.value);
+filter.onchange = () => applyFilter(filter.value);
+search.oninput = renderDestinations;
+byId("active-filter").onclick = () => applyFilter("");
+byId("rank-search").oninput = renderRankings;
+window.addEventListener("hashchange", () => {
+    renderRoute();
+    if (!document.body.classList.contains("expanded")) window.scrollTo(0, 0);
+});
+setInterval(() => { if (!document.hidden) refresh(); }, hour);
+document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && Date.now() - lastAttempt > 5 * 60000) refresh();
+});
+refresh();

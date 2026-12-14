@@ -26,10 +26,22 @@ DEFAULT_RETRIES = 3
 USER_AGENT = "henley-passport-index-visualiser/2.0"
 
 VISA_FREE = "Visa Free"
+VISA_ON_ARRIVAL = "Visa on arrival"
 PRE_TRAVEL_AUTHORISATION = "Pre-travel authorisation"
 E_VISA = "eVisa"
 VISA_REQUIRED = "Visa Required"
+RESTRICTED = "Entry restricted"
 SELF_ENTRY = "N/A"
+
+ACCESS_TYPES = {
+    "1": VISA_FREE,
+    "2": VISA_REQUIRED,
+    "3": E_VISA,
+    "4": VISA_ON_ARRIVAL,
+    "5": PRE_TRAVEL_AUTHORISATION,
+    "6": RESTRICTED,
+    "7": SELF_ENTRY,
+}
 
 SPECIAL_CODE_TO_ISO3 = {
     "FW": "GLP",
@@ -87,6 +99,7 @@ def parse_args() -> argparse.Namespace:
         description="Fetch the latest Henley Passport Index dataset and write CSV outputs."
     )
     parser.add_argument("--output-dir", default=".", help="Directory to write generated CSV files into.")
+    parser.add_argument("--site-json", type=Path, help="Also write a complete snapshot for the website.")
     parser.add_argument(
         "--base-url",
         default=API_BASE_URL,
@@ -353,16 +366,30 @@ def classify_requirement(origin_country: str, destination: dict[str, Any]) -> st
     if origin_country == destination_country or visa_access_id == "7":
         return SELF_ENTRY
 
-    if visa_access_id == "5":
-        return PRE_TRAVEL_AUTHORISATION
+    return ACCESS_TYPES[visa_access_id]
 
-    if str(pivot.get("is_visa_free")) == "1":
-        return VISA_FREE
 
-    if visa_access_id == "3":
-        return E_VISA
+def validate_matrix(passports, passport_destinations):
+    # Henley currently covers 199 passports and 227 destinations. Reject
+    # truncated but otherwise successful API responses before replacing data.
+    origins = {p["code"] for p in passports}
+    if len(origins) < 199 or len(origins) != len(passports) or origins != set(passport_destinations):
+        raise ValueError("Incomplete or duplicate passport list")
 
-    return VISA_REQUIRED
+    expected = None
+    for origin, destinations in passport_destinations.items():
+        codes = {d["code"] for d in destinations}
+        if expected is None:
+            expected = codes
+        if len(codes) < 227 or len(codes) != len(destinations) or codes != expected or not origins <= codes:
+            raise ValueError(f"Incomplete or duplicate destinations for {origin}")
+        for destination in destinations:
+            pivot = destination["pivot"]
+            access = str(pivot["visa_access_id"])
+            if (not destination["name"] or access not in ACCESS_TYPES
+                    or (access == "7" and destination["code"] != origin)
+                    or str(pivot["is_visa_free"]) not in {"0", "1"}):
+                raise ValueError(f"Invalid requirement for {origin} to {destination['code']}")
 
 
 def build_dataframes(
@@ -382,7 +409,7 @@ def build_dataframes(
         for destination in passport_destinations.get(passport["code"], []):
             destination_country = destination["name"]
             destination_code = iso3_lookup[(destination_country, destination["code"])]
-            requirement = classify_requirement(origin_country, destination)
+            requirement = SELF_ENTRY if destination_code == origin_code else classify_requirement(origin_country, destination)
 
             requirement_rows.append(
                 {
@@ -394,9 +421,11 @@ def build_dataframes(
                 }
             )
 
-            if requirement in {VISA_FREE, PRE_TRAVEL_AUTHORISATION, E_VISA}:
+            if requirement == SELF_ENTRY:
+                continue
+            if str(destination["pivot"]["is_visa_free"]) == "1":
                 visa_free_count += 1
-            elif requirement == VISA_REQUIRED:
+            else:
                 visa_required_count += 1
 
         count_rows.append(
@@ -409,6 +438,36 @@ def build_dataframes(
         )
 
     return requirement_rows, count_rows
+
+
+def build_site_snapshot(requirements, counts):
+    # A single ordered destination index keeps the whole matrix small enough
+    # to download once and switch passports instantly.
+    destinations = {}
+    passports = {}
+    matrix = {}
+    symbols = {label: key for key, label in ACCESS_TYPES.items()}
+    for row in requirements:
+        origin, code = row["Origin Code"], row["Destination Code"]
+        passports[origin] = row["Origin"]
+        destinations[code] = row["Destination"]
+        matrix.setdefault(origin, {})[code] = symbols[row["Requirement"]]
+    codes = sorted(destinations)
+    scores = {row["Origin"]: row["Visa Free"] for row in counts}
+    if len(passports) != len(counts) or len(codes) * len(passports) != len(requirements):
+        raise ValueError("Conflicting ISO codes in snapshot")
+    records = {}
+    for origin, name in passports.items():
+        entries = "".join(matrix[origin][code] for code in codes)
+        if entries.count("7") != 1 or matrix[origin][origin] != "7":
+            raise ValueError(f"Invalid home destination for {origin}")
+        records[origin] = {"name": name, "score": scores[name], "access": entries}
+    return {
+        "checked": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "destinations": [[code, destinations[code]] for code in codes],
+        "passports": records,
+        "types": ACCESS_TYPES,
+    }
 
 
 def write_csv_atomic(rows: list[dict[str, Any]], fieldnames: list[str], destination: Path) -> None:
@@ -550,6 +609,7 @@ def main() -> int:
         f"{fetch_elapsed:.2f}s using {max(1, min(args.workers, len(passports)))} workers"
     )
 
+    validate_matrix(passports, passport_destinations)
     lookup_started_at = perf_counter()
     country_entries = {(passport["country"], passport["code"]) for passport in passports}
     for destinations in passport_destinations.values():
@@ -566,6 +626,7 @@ def main() -> int:
         seed_raw_code_to_iso3=seed_raw_code_to_iso3,
     )
     requirement_rows, count_rows = build_dataframes(passports, passport_destinations, iso3_lookup)
+    snapshot = build_site_snapshot(requirement_rows, count_rows)
     lookup_elapsed = perf_counter() - lookup_started_at
     print(
         f"Resolved {len(iso3_lookup)} country codes and built "
@@ -579,6 +640,9 @@ def main() -> int:
         output_dir=output_dir,
         latest_only=args.latest_only,
     )
+    if args.site_json:
+        write_json_atomic(snapshot, args.site_json)
+        print(f"Wrote {args.site_json} (checked {snapshot['checked']})")
     write_elapsed = perf_counter() - write_started_at
 
     unique_origins = len({row["Origin"] for row in requirement_rows})

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -11,6 +12,7 @@ from flask import Flask, jsonify, redirect, render_template, request
 from flask_cors import CORS
 
 from dataset_constants import DATASET_VERSION_FILENAME, LATEST_COUNTS_FILENAME, LATEST_REQUIREMENTS_FILENAME
+from generate_dataset import build_site_snapshot
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 7319
@@ -102,6 +104,17 @@ def load_dataset_state() -> dict[str, object]:
     )
     countries = [record['name'] for record in country_records]
     country_set = set(countries)
+    # Keep null home entries in /country for older clients.
+    snapshot = build_site_snapshot(
+        df.fillna({"Requirement": "N/A"}).to_dict('records'), score_df.to_dict('records')
+    )
+    snapshot["checked"] = None
+    if DATASET_VERSION_PATH.exists():
+        snapshot["checked"] = json.loads(DATASET_VERSION_PATH.read_text())["completed_at"]
+    else:
+        seed = json.loads((STATIC_DIR / "data/latest.json").read_text())
+        if seed["passports"] == snapshot["passports"] and seed["destinations"] == snapshot["destinations"]:
+            snapshot["checked"] = seed["checked"]
 
     print(
         f"Loaded dataset with {len(country_records)} passports "
@@ -109,6 +122,7 @@ def load_dataset_state() -> dict[str, object]:
     )
 
     return {
+        "snapshot": snapshot,
         "df": df,
         "score_df": score_df,
         "country_records": country_records,
@@ -226,6 +240,13 @@ def get_country_list():
     return jsonify(get_dataset_state()["country_records"])
 
 
+@app.get('/dataset')
+def get_dataset():
+    response = jsonify(get_dataset_state()["snapshot"])
+    response.cache_control.no_store = True
+    return response
+
+
 @app.route('/country', methods=['POST'])
 def get_country_details():
     payload = request.get_json(silent=True) or {}
@@ -249,7 +270,6 @@ def index():
         asset_versions={
             "styles": get_asset_version("styles.css"),
             "app": get_asset_version("app.js"),
-            "world": get_asset_version("world.geojson"),
         },
     )
 

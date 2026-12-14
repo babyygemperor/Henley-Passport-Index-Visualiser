@@ -1,133 +1,105 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en-GB">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Explore passport strength with a modern interactive visa requirements dashboard.">
-    <title>Henley Passport Index Visualiser</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@500;600;700;800&display=swap"
-          rel="stylesheet">
-    <link rel="stylesheet"
-          href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-          integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
-          crossorigin="">
-    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css', v=asset_versions.styles) }}">
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-            integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
-            crossorigin=""
-            defer></script>
-    <script src="{{ url_for('static', filename='app.js', v=asset_versions.app) }}" defer></script>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Passport Atlas | Visa requirements and passport rankings</title>
+    <meta name="description" content="Explore entry requirements on a world map, search destinations and compare passport scores with daily data from the Henley Passport Index.">
+    <link rel="icon" href="/static/passport.svg">
+    <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+    <link rel="stylesheet" href="/static/styles.css?v={{ asset_versions.styles }}">
+    <script defer src="/static/vendor/leaflet/leaflet.js"></script>
+    <script defer src="/static/app.js?v={{ asset_versions.app }}"></script>
 </head>
-<body data-app-env="{{ app_env }}"
-      data-api-base="{{ api_base }}"
-      data-world-geojson="{{ url_for('static', filename='world.geojson', v=asset_versions.world) }}"
-      data-flag-root="{{ url_for('static', filename='flags') }}/">
-<main class="page-shell">
-    <section class="hero panel">
-        <div class="hero-copy">
-            <p class="eyebrow">Henley Passport Index</p>
-            <h1 class="hero-title">Passport access requirements</h1>
-            <p class="hero-description">
-                Select a passport to review visa-free entry, ETA and ESTA clearance, eVisa availability, and
-                visa-required destinations.
-            </p>
-        </div>
-
-        <div class="hero-actions">
-            <button type="button" class="theme-toggle" id="theme-toggle">Use dark theme</button>
-        </div>
-
-        <form class="control-card" id="passport-form">
-            <div class="control-stack">
-                <label for="select_country" class="form-label">Passport</label>
-                <div class="select-shell">
-                    <select name="select_country" id="select_country" class="form-select">
-                        <option value="" selected disabled>Choose a passport</option>
-                    </select>
-                </div>
-            </div>
-            <button type="submit" class="form-button" id="show-map-btn">Update view</button>
-        </form>
-
-        <div class="hero-stats">
-            <article class="stat-tile">
-                <span class="stat-label">Passports loaded</span>
-                <strong class="stat-value" id="passport-count">...</strong>
-            </article>
-            <article class="stat-tile">
-                <span class="stat-label">Selected passport</span>
-                <strong class="stat-value stat-value-small" id="selected-country-label">None</strong>
-            </article>
-            <article class="stat-tile">
-                <span class="stat-label">Access score</span>
-                <strong class="stat-value" id="selected-score-label">--</strong>
-            </article>
-        </div>
-    </section>
-
-    <section class="dashboard">
-        <article class="map-card panel">
-            <div class="panel-header">
-                <div>
-                    <p class="panel-eyebrow">Interactive Map</p>
-                    <h2 class="panel-title" id="map-title">World map</h2>
-                </div>
-                <p class="panel-subtle">
-                    Select a passport or click a country.
-                </p>
-            </div>
-
-            <div class="legend">
-                <span class="legend-item"><span class="legend-swatch legend-self"></span>Selected passport</span>
-                <span class="legend-item"><span class="legend-swatch legend-visa-free"></span>Visa free</span>
-                <span class="legend-item"><span class="legend-swatch legend-pre-travel-auth"></span>ETA / ESTA</span>
-                <span class="legend-item"><span class="legend-swatch legend-e-visa"></span>eVisa</span>
-                <span class="legend-item"><span class="legend-swatch legend-visa-required"></span>Visa required</span>
-                <span class="legend-item"><span class="legend-swatch legend-no-data"></span>No data</span>
-            </div>
-
-            <div class="map-frame">
-                <div class="map-container" id="map-container"></div>
-            </div>
-        </article>
-
-        <aside class="insight-panel">
-            <section class="summary-panel panel">
-                <div id="summary-content" class="summary-placeholder">
-                    <div>
-                        <p class="panel-eyebrow">Passport Summary</p>
-                        <h2 class="panel-title">Choose a passport to begin</h2>
-                        <p class="summary-copy">
-                            Select a passport to populate the map, score, and requirement breakdown.
-                        </p>
-                    </div>
-                </div>
-            </section>
-
-            <section class="list-panel panel">
-                <div class="list-header">
-                    <div>
-                        <p class="panel-eyebrow">Destination Breakdown</p>
-                        <h2 class="panel-title">Visa requirements</h2>
-                    </div>
-                    <p class="list-count" id="list-count">Waiting for a passport</p>
-                </div>
-                <div class="visa-list" id="visa-list">
-                    <div class="list-empty">
-                        <p>Select a passport above to populate the destination list.</p>
-                    </div>
-                </div>
-            </section>
-        </aside>
-    </section>
-</main>
-
-<noscript>
-    <div class="noscript-banner panel">
-        JavaScript is required to load the interactive map and visa data.
+<body data-app-env="{{ app_env }}" data-api-base="{{ api_base }}">
+<svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="map-icon" viewBox="0 0 24 24"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/></symbol>
+    <symbol id="rank-icon" viewBox="0 0 24 24"><path d="M3 21V10h6v11m0 0V3h6v18m0 0v-7h6v7H3"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="share" viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 6m2 4a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 18"/></symbol>
+    <symbol id="reset" viewBox="0 0 24 24"><path d="M3 9V3m0 6h6M3 9a9 9 0 1 1 1 8"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="filter-icon" viewBox="0 0 24 24"><path d="M3 8h4m4 0h10M3 16h10m4 0h4"/><circle cx="9" cy="8" r="2"/><circle cx="15" cy="16" r="2"/></symbol>
+</svg>
+<header>
+    <div class="wrap top">
+        <a class="brand" href="./"><img src="/static/passport.svg" alt="" width="34" height="38">Passport Atlas</a>
+        <nav aria-label="Main">
+            <a id="explore" href="#"><svg><use href="#map-icon"/></svg>Explore</a>
+            <a id="rankings" href="#rankings"><svg><use href="#rank-icon"/></svg>Rankings</a>
+        </nav>
+        <span id="freshness" role="status">Checking data</span>
+        <button id="theme-toggle" class="square" aria-label="Toggle colour theme"><svg><use href="#moon"/></svg></button>
     </div>
-</noscript>
+</header>
+<main class="wrap">
+    <noscript>Enable JavaScript to explore the map.</noscript>
+    <div id="notice" role="alert" hidden></div>
+    <section id="explorer" hidden>
+        <div class="toolbar">
+            <label class="picker">
+                <img id="flag" alt="" class="flag">
+                <span><span class="caption">Passport</span><strong id="selected-country-label"></strong></span>
+                <svg><use href="#arrow"/></svg>
+                <select id="select_country" aria-label="Choose passport"></select>
+            </label>
+            <div class="stat"><span class="caption">Access score</span><strong id="selected-score-label"></strong> <span id="score-total"></span></div>
+            <a class="stat" href="#rankings"><span class="caption">Global rank</span><strong id="rank"></strong> <span id="rank-total"></span></a>
+            <button type="button" id="share-link" aria-label="Copy link to this passport"><svg><use href="#share"/></svg><span role="status">Copy link</span></button>
+        </div>
+        <div class="dashboard">
+            <section id="atlas" class="panel" aria-label="Passport access map">
+                <div class="map-frame">
+                    <div id="map-container" aria-label="Interactive world map"></div>
+                    <div class="key"><i class="dot home"></i><span id="home-label"></span><i class="dot unknown"></i>No data</div>
+                    <button class="square" id="expand-map" aria-label="Expand map" title="Expand map"><svg><use href="#expand"/></svg></button>
+                    <div class="zoom">
+                        <button class="square" id="zoom-in" aria-label="Zoom in">+</button>
+                        <button class="square" id="zoom-out" aria-label="Zoom out">&minus;</button>
+                        <button class="square" id="reset-map" aria-label="Reset map view" title="Reset map view"><svg><use href="#reset"/></svg></button>
+                    </div>
+                    <button id="retry-map" hidden>Retry map</button>
+                </div>
+                <div class="breakdown">
+                    <div id="distribution" aria-hidden="true"></div>
+                    <div id="categories" role="group" aria-label="Filter by entry requirement"></div>
+                </div>
+            </section>
+            <section class="panel destinations">
+                <div class="list-header">
+                    <h1>Destinations <span id="list-count" aria-live="polite"></span></h1>
+                    <div class="search-row">
+                        <label class="search">
+                            <svg><use href="#search"/></svg>
+                            <input type="search" id="destination-search" placeholder="Search destinations" aria-label="Search destinations">
+                        </label>
+                        <label id="filters" class="square" title="Filter by entry requirement">
+                            <svg><use href="#filter-icon"/></svg>
+                            <select id="filter" aria-label="Entry requirement"></select>
+                        </label>
+                    </div>
+                    <button type="button" id="active-filter" hidden></button>
+                </div>
+                <div id="visa-list" tabindex="0" aria-label="Destination requirements"></div>
+            </section>
+        </div>
+    </section>
+    <section id="ranking-view" hidden>
+        <div class="ranking-head">
+            <h1>Passport rankings</h1>
+            <label class="search"><svg><use href="#search"/></svg><input id="rank-search" type="search" placeholder="Search passports" aria-label="Search passports"></label>
+        </div>
+        <p>Access scores count visa-free entry, visas on arrival and travel authorisations. Passports with the same score share a rank.</p>
+        <div class="panel"><div class="rank-line labels"><span>Rank</span><span>Passport</span><span>Access score</span></div><div id="rank-list"></div></div>
+    </section>
+    <footer>
+        <span>Source &nbsp;<a href="https://www.henleyglobal.com/passport-index/methodology" target="_blank" rel="noopener">Henley Passport Index &#8599;</a></span>
+        <span>Check official entry requirements before travelling.</span>
+    </footer>
+</main>
 </body>
 </html>
