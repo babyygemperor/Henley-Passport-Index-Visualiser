@@ -7,11 +7,12 @@
     <meta name="description" content="Explore entry requirements on a world map, search destinations and compare passport scores with daily data from the Henley Passport Index.">
     <link rel="icon" href="/static/passport.svg">
     <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
-    <link rel="stylesheet" href="/static/styles.css?v=20261214-7">
+    <link rel="stylesheet" href="/static/styles.css?v=20261214-8">
     <script defer src="/static/vendor/leaflet/leaflet.js"></script>
     <script defer src="/static/movement.js?v=20261214-6"></script>
-    <script defer src="/static/comparison.js?v=20261214-7"></script>
-    <script defer src="/static/app.js?v=20261214-7"></script>
+    <script defer src="/static/data/geography.js?v=2026-1"></script>
+    <script defer src="/static/comparison.js?v=20261214-8"></script>
+    <script defer src="/static/app.js?v=20261214-8"></script>
 </head>
 <body data-fallback="/static/data/latest.json">
 <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -56,12 +57,31 @@
             <div id="passports" aria-label="Compared passports" hidden></div>
             <label id="compare-picker">
                 <svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>
-                <span id="compare-label">Compare</span>
+                <span id="compare-label">Combine</span>
                 <select id="add-passport" aria-label="Add passport to comparison"></select>
             </label>
             <button id="end-compare" hidden>End comparison</button>
             <button type="button" id="share-link" aria-label="Copy link to this view"><svg><use href="#share"/></svg><span role="status">Copy link</span></button>
         </div>
+        <section id="coverage" aria-label="Passport coverage" hidden>
+            <div id="combined" hidden>
+                <span class="caption">Combined score</span>
+                <strong id="combined-score"></strong>
+                <button id="score-gain" type="button" aria-pressed="false"></button>
+            </div>
+            <div>
+                <span class="caption">Reachable</span>
+                <strong id="reachable"></strong> <span id="reachable-total"></span>
+            </div>
+            <div>
+                <span class="caption">World land area</span>
+                <strong id="area-share"></strong> <span id="area-total"></span>
+            </div>
+            <div>
+                <span class="caption">World population</span>
+                <strong id="population-share"></strong> <span id="population-total"></span>
+            </div>
+        </section>
         <div class="dashboard">
             <section id="atlas" class="panel" aria-label="Passport access map">
                 <div class="map-header">
@@ -121,10 +141,14 @@
         <p>The mobility score counts each destination once: 2 points for documented freedom of movement or 1 for visa-free entry, visa on arrival or ETA / ESTA. Conditional agreements earn no bonus. Movement coverage is partial.</p>
         <div class="ranking-tools">
             <label class="search"><svg><use href="#search"/></svg><input id="rank-search" type="search" placeholder="Search passports" aria-label="Search passports"></label>
-            <label class="score-option"><input id="show-henley" type="checkbox" autocomplete="off">Show Henley score</label>
+            <div class="rank-options">
+                <label class="score-option"><input id="show-coverage" type="checkbox" autocomplete="off">World coverage</label>
+                <label class="score-option"><input id="show-henley" type="checkbox" autocomplete="off">Show Henley score</label>
+            </div>
         </div>
+        <p id="coverage-note" hidden>Land and population in reachable destinations, including home, as a share of the world. Estimates from <a href="https://population.un.org/wpp/" target="_blank" rel="noopener">UN World Population Prospects</a> (2026 projection).</p>
         <div class="panel">
-            <div class="rank-line labels"><span>Rank</span><span>Passport</span><span id="henley-heading" hidden>Henley score</span><span>Mobility score</span></div>
+            <div class="rank-line labels"><span>Rank</span><span>Passport</span><span class="rank-coverage" hidden>Land area</span><span class="rank-coverage" hidden>Population</span><span id="henley-heading" hidden>Henley score</span><span>Mobility score</span></div>
             <div id="rank-list"></div>
         </div>
     </section>

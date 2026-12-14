@@ -37,7 +37,10 @@ const flagUrl = code => "/static/flags/flag_" + code + ".svg";
 const hour = 3600000;
 let snapshot, selected, ranking, countries, selectedFilter = "";
 let selection = [], comparing = false, mobility = false, inbound = false;
-let places, choices;
+let places, choices, combined;
+const geographyData = typeof geography === "undefined" ? null : geography;
+const compact = new Intl.NumberFormat("en", {notation: "compact", maximumSignificantDigits: 3});
+const percent = new Intl.NumberFormat("en", {style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1});
 let map, polygons, colours, activeRefresh = false, lastAttempt = 0;
 const homeMarkers = new Map();
 const countryBounds = new Map();
@@ -111,7 +114,7 @@ function useData(data) {
     if (snapshot?.checked && (!data.checked || Date.parse(data.checked) <= Date.parse(snapshot.checked))) return;
     snapshot = data;
     showDate();
-    ranking = comparison.rankPassports(data);
+    ranking = comparison.rankPassports(data, geographyData);
     places = Object.fromEntries(data.destinations.map(([code, name], i) => {
         const visitors = ranking.filter(p => comparison.entryAccess.has(data.types[p.access[i]])).length;
         return [code, {code, name: data.passports[code]?.name || name, visitors}];
@@ -182,10 +185,14 @@ function renderSelection() {
     byId("end-compare").hidden = !comparing;
     byId("explorer").classList.toggle("comparing", comparing);
     byId("compare-picker").hidden = selection.length >= comparison.limit;
-    byId("compare-label").textContent = comparing ? "Add " + noun : "Compare";
-    addPicker.setAttribute("aria-label", "Add " + noun + " to comparison");
-    addPicker.replaceChildren(new Option("Add a " + noun, ""), ...options
-        .filter(p => !selection.includes(p.code)).map(p => new Option(p.name, p.code)));
+    byId("compare-label").textContent = comparing ? "Add " + noun : inbound ? "Compare" : "Combine";
+    addPicker.setAttribute("aria-label", inbound ? "Add destination to comparison" : "Combine and compare passports");
+    const current = combined || choices[selection[0]];
+    addPicker.replaceChildren(new Option(inbound ? "Add a destination" : "Add a passport", ""), ...options
+        .filter(p => !selection.includes(p.code)).map(p => {
+            const gain = inbound ? "" : " (+" + comparison.additionalPoints(current, p) + " pts)";
+            return new Option(p.name + gain, p.code);
+        }));
     addPicker.options[0].disabled = true;
     toolbar.replaceChildren();
     if (!comparing) return;
@@ -204,6 +211,40 @@ function renderSelection() {
         toolbar.append(card);
         labels[comparison.accents[index]] = mobility ? code + " only" : "Best with " + code;
     });
+}
+
+function share(value, metric) {
+    return Number.isFinite(value) ? percent.format(value / geographyData.world[metric]) : "Unavailable";
+}
+
+function renderCoverage() {
+    byId("coverage").hidden = inbound;
+    combined = null;
+    if (inbound) return;
+    const strongest = ranking.find(p => selection.includes(p.code));
+    byId("combined").hidden = !comparing;
+    if (comparing) {
+        combined = comparison.metrics(snapshot, selection, geographyData, strongest.code);
+        const gain = combined.atlas - strongest.atlas;
+        const button = byId("score-gain");
+        byId("combined-score").textContent = combined.atlas;
+        button.textContent = "+" + gain + " vs " + strongest.code;
+        button.disabled = !gain;
+        button.title = gain ? "Show destinations that add points over " + strongest.name : "No additional points";
+        labels.improved = "Score gains vs " + strongest.code;
+    }
+    const totals = combined || strongest;
+    byId("reachable").textContent = totals.reachable;
+    byId("reachable-total").textContent = "of " + countries.size;
+    for (const metric of ["area", "population"]) {
+        const value = totals[metric];
+        const unit = metric === "area" ? " km²" : " people";
+        const amount = byId(metric + "-total");
+        byId(metric + "-share").textContent = share(value, metric);
+        amount.textContent = Number.isFinite(value) ? compact.format(value) + unit : "";
+        amount.title = Number.isFinite(value) ? Math.round(value).toLocaleString("en") + " of " +
+            Math.round(geographyData.world[metric]).toLocaleString("en") + unit : "";
+    }
 }
 
 function renderRoute() {
@@ -243,13 +284,14 @@ function renderRoute() {
     byId("destinations").href = route(selection, mobility, true);
     byId("entry-view").setAttribute("aria-pressed", !mobility);
     byId("movement-view").setAttribute("aria-pressed", mobility);
-    renderSelection();
     const country = choices[code];
+    countries = comparison.destinations(snapshot, selection, mobility, inbound);
+    renderCoverage();
+    renderSelection();
     picker.value = code;
     byId("flag").src = flagUrl(code);
     byId("selected-country-label").textContent = country.name;
     byId("home-label").textContent = comparing ? (inbound ? "Selected destinations" : "Selected passports") : country.name;
-    countries = comparison.destinations(snapshot, selection, mobility, inbound);
     byId("rank-stat").hidden = inbound;
     byId("movement-stat").hidden = !inbound;
     byId("score-title").textContent = inbound ? "With access" : "Mobility score";
@@ -272,6 +314,7 @@ function renderRoute() {
     note.hidden = !mobility && !comparing && !inbound;
     note.textContent = mobility
         ? "Selected agreements only. Unlisted routes may have rights. Reviewed " + movement.reviewed + "."
+        : combined ? "The map and combined score use the best rule per destination. Home countries are marked separately."
         : comparing ? "Map colours show the best rule available in each row."
         : "Entry into " + country.name + " by passport. Access includes visa-free entry, visas on arrival and ETA / ESTA.";
     renderCategories();
@@ -300,6 +343,9 @@ function span(content, className = "") {
 function renderRankings() {
     const query = normalize(byId("rank-search").value);
     const showHenley = byId("show-henley").checked;
+    const showCoverage = byId("show-coverage").checked;
+    byId("coverage-note").hidden = !showCoverage;
+    for (const heading of document.querySelectorAll(".labels .rank-coverage")) heading.hidden = !showCoverage;
     byId("henley-heading").hidden = !showHenley;
     const list = byId("rank-list");
     const rows = ranking.filter(p => normalize(p.name + " " + p.code).includes(query)).map(p => {
@@ -309,6 +355,12 @@ function renderRankings() {
         const name = span("", "country");
         name.append(flag(p.code), p.name);
         link.append(span("#" + p.rank), name);
+        if (showCoverage) {
+            const coverage = span("", "rank-coverage-values");
+            coverage.append(span(share(p.area, "area"), "rank-coverage land"),
+                span(share(p.population, "population"), "rank-coverage people"));
+            link.append(coverage);
+        }
         if (showHenley) link.append(span(p.score));
         link.append(span(p.atlas));
         return link;
@@ -323,6 +375,7 @@ function renderCategories() {
     distribution.replaceChildren();
     filter.replaceChildren(new Option(inbound ? "All passports" : "All destinations", ""));
     if (comparing) filter.add(new Option(labels.different, "different"));
+    if (combined?.improved.size) filter.add(new Option(labels.improved, "improved"));
     labels.all = inbound ? "All destinations" : "All passports";
     labels.some = inbound ? "Some destinations" : "Some passports";
     const accents = comparison.accents.slice(0, selection.length);
@@ -350,6 +403,7 @@ function renderCategories() {
 function applyFilter(status) {
     filter.value = status;
     selectedFilter = filter.value;
+    byId("score-gain").setAttribute("aria-pressed", selectedFilter === "improved");
     const chip = byId("active-filter");
     chip.hidden = !selectedFilter;
     chip.textContent = selectedFilter ? labels[selectedFilter] + "  ×" : "";
@@ -362,6 +416,7 @@ function applyFilter(status) {
 
 function matches(entry) {
     if (!selectedFilter) return true;
+    if (selectedFilter === "improved") return combined.improved.has(entry?.code);
     if (!mobility && comparison.accents.includes(selectedFilter)) return entry?.best === selectedFilter;
     return selectedFilter === "different" ? entry?.differs : entry?.status === selectedFilter;
 }
@@ -469,6 +524,21 @@ function showDetails(entry) {
     if (!entry) {
         if (inbound) body.append(paragraph("Destinations shows entry rules for each incoming passport. The access count uses Henley entry rules and excludes the destination's own passport."));
         body.append(paragraph("The mobility score awards 2 points for freedom of movement and 1 for visa-free entry, visa on arrival or ETA / ESTA. Each route counts once. You can show the original Henley score in Rankings."));
+        if (!inbound) {
+            body.append(paragraph("Combine up to four passports to keep the highest points for each destination. The gain is measured against the strongest passport. Home gives no points by itself, but another passport can score there."));
+            body.append(paragraph("Reachable destinations include home countries and any destination earning points. Land and population count each once, regardless of filters or map view. They do not affect your score."));
+            if (geographyData) {
+                const {world, year} = geographyData;
+                const source = document.createElement("a");
+                source.href = "https://population.un.org/wpp/";
+                source.target = "_blank";
+                source.rel = "noopener";
+                source.textContent = "UN World Population Prospects ↗";
+                body.append(paragraph("World totals: " + compact.format(world.area) + " km² of land and " +
+                    compact.format(world.population) + " people across 237 countries and areas. Land area is estimated from " +
+                    year + " population and density projections. Antarctica is excluded."), source);
+            }
+        }
         body.append(paragraph("Free movement includes nationality-based residence routes. Where marked, you must apply and receive approval before settling or working. Routes limited to particular jobs, worker categories or quotas are conditional and earn no bonus."));
         body.append(paragraph(mobility
             ? "Comparison colours show who has documented freedom of movement. Conditional routes are listed separately."
@@ -495,7 +565,7 @@ function showDetails(entry) {
 function mapStyle(feature) {
     const entry = countries.get(feature.properties.ISO_A3);
     const home = selection.includes(feature.properties.ISO_A3);
-    const muted = !home && !matches(entry);
+    const muted = (!home || selectedFilter === "improved") && !matches(entry);
     return {
         fillColor: home ? colours.home : colours[colourClass(entry?.status)],
         fillOpacity: muted ? 0.15 : 1,
@@ -590,7 +660,7 @@ function expandMap(expand) {
     button.setAttribute("aria-label", button.title = expand ? "Close expanded map" : "Expand map");
     button.querySelector("use").setAttribute("href", expand ? "#close" : "#expand");
     document.querySelector("header").inert = expand;
-    for (const el of document.querySelectorAll(".toolbar,.destinations,footer")) el.inert = expand;
+    for (const el of document.querySelectorAll(".toolbar,#coverage,.destinations,footer")) el.inert = expand;
 }
 
 const scheme = matchMedia("(prefers-color-scheme: dark)");
@@ -624,6 +694,10 @@ addPicker.onchange = () => {
     if (addPicker.value) location.hash = route([...selection, addPicker.value]);
 };
 byId("end-compare").onclick = () => goToCountry(selected);
+byId("score-gain").onclick = () => {
+    search.value = "";
+    applyFilter(selectedFilter === "improved" ? "" : "improved");
+};
 byId("entry-view").onclick = () => { location.hash = route(selection, false); };
 byId("movement-view").onclick = () => { location.hash = route(selection, true); };
 byId("view-help").onclick = () => showDetails();
@@ -632,6 +706,7 @@ search.oninput = renderDestinations;
 byId("active-filter").onclick = () => applyFilter("");
 byId("rank-search").oninput = renderRankings;
 byId("show-henley").onchange = renderRankings;
+byId("show-coverage").onchange = renderRankings;
 window.addEventListener("hashchange", () => {
     renderRoute();
     if (!document.body.classList.contains("expanded")) window.scrollTo(0, 0);

@@ -26,21 +26,54 @@ const comparison = (() => {
         return mobility || right === "movement" ? right : result.status;
     }
 
-    // Keep the original Henley score intact. An eligible movement route is
-    // worth two points in total, even if the visit already earned one.
-    function atlasScore(data, origin) {
-        const passport = data.passports[origin];
-        let score = passport.score;
-        data.destinations.forEach(([code], i) => {
-            if (movementStatus(movement.lookup(origin, code)) !== "movement") return;
-            score += entryAccess.has(data.types[passport.access[i]]) ? 1 : 2;
-        });
-        return score;
+    function routeResult(data, origin, destination, index) {
+        const status = data.types[data.passports[origin].access[index]];
+        return {origin, destination, status, rule: movement.lookup(origin, destination)};
     }
 
-    function rankPassports(data) {
+    function points(result) {
+        const status = displayStatus(result, false);
+        return status === "movement" ? 2 : Number(entryAccess.has(status));
+    }
+
+    // The map marks every citizenship as home, but another passport may
+    // still earn points on that route. Never add two scores for one place.
+    function metrics(data, codes, geography, baseline = codes[0]) {
+        let atlas = 0, reachable = 0, population = 0, area = 0;
+        const byDestination = new Uint8Array(data.destinations.length);
+        const improved = new Set();
+        data.destinations.forEach(([destination], index) => {
+            let best = 0, original = 0;
+            for (const origin of codes) {
+                const value = points(routeResult(data, origin, destination, index));
+                if (origin === baseline) original = value;
+                best = Math.max(best, value);
+            }
+            if (best > original) improved.add(destination);
+            byDestination[index] = best;
+            atlas += best;
+            if (!best && !codes.includes(destination)) return;
+            reachable++;
+            const place = geography?.destinations[destination];
+            // Don't silently understate coverage if the daily feed adds a new territory.
+            population += place?.population ?? NaN;
+            area += place?.area ?? NaN;
+        });
+        return {atlas, reachable, population, area, improved, byDestination};
+    }
+
+    function additionalPoints(current, candidate) {
+        return candidate.byDestination.reduce((gain, value, i) =>
+            gain + Math.max(0, value - current.byDestination[i]), 0);
+    }
+
+    function atlasScore(data, origin) {
+        return metrics(data, [origin]).atlas;
+    }
+
+    function rankPassports(data, geography) {
         const rows = Object.entries(data.passports).map(([code, passport]) => ({
-            ...passport, code, atlas: atlasScore(data, code)
+            ...passport, code, ...metrics(data, [code], geography)
         })).sort((a, b) => b.atlas - a.atlas || a.name.localeCompare(b.name, "en"));
         rows.forEach((passport, index) => {
             const previous = rows[index - 1];
@@ -66,8 +99,7 @@ const comparison = (() => {
             const results = codes.map(choice => {
                 const origin = inbound ? code : choice;
                 const destination = inbound ? choice : code;
-                const status = data.types[data.passports[origin].access[indices.get(destination)]];
-                return {origin, destination, status, rule: movement.lookup(origin, destination)};
+                return routeResult(data, origin, destination, indices.get(destination));
             });
             const keys = results.map(r => displayStatus(r, mobility));
             const home = keys.includes("N/A");
@@ -82,5 +114,6 @@ const comparison = (() => {
         }));
     }
 
-    return {limit, accents, preference, parse, destinations, movementStatus, displayStatus, atlasScore, rankPassports, entryAccess};
+    return {limit, accents, preference, parse, destinations, movementStatus, displayStatus,
+        metrics, additionalPoints, atlasScore, rankPassports, entryAccess};
 })();

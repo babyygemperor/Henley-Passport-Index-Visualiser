@@ -4,21 +4,23 @@ const {test} = require("node:test");
 const vm = require("node:vm");
 const data = require("../static/data/latest.json");
 
-// Load the two browser scripts in the same scope without a DOM.
+// Load the browser scripts in the same scope without a DOM.
 const context = vm.createContext({});
 const load = name => vm.runInContext(readFileSync(require.resolve("../static/" + name + ".js"), "utf8")
-    + "\n" + name, context);
+    + "\n" + name.split("/").pop(), context);
+const geography = load("data/geography");
 const movement = load("movement");
 const comparison = load("comparison");
 
 test("five passports sharing second place are followed by seventh place", () => {
+    const destinations = Array.from({length: 10}, (_, i) => ["D" + i, "Destination " + i]);
     const passports = Object.fromEntries([8, 9, 8, 10, 9, 9, 9, 9, 7].map((score, i) =>
-        ["P" + i, {name: "Passport " + i, score}]));
-    const rows = comparison.rankPassports({passports, destinations: []});
+        ["P" + i, {name: "Passport " + i, score, access: "1".repeat(score).padEnd(10, "2")}]));
+    const rows = comparison.rankPassports({passports, destinations, types: data.types});
     assert.deepEqual(Array.from(rows, p => p.rank), [1, 2, 2, 2, 2, 2, 7, 7, 9]);
 });
 
-test("Atlas ties are alphabetical even when Henley scores differ", () => {
+test("mobility ties are alphabetical even when Henley scores differ", () => {
     const fixture = {
         destinations: [["FRA", "France"], ["JPN", "Japan"]],
         types: data.types,
@@ -32,6 +34,86 @@ test("Atlas ties are alphabetical even when Henley scores differ", () => {
     assert.deepEqual(Array.from(rows, p => [p.code, p.atlas, p.rank]), [
         ["DEU", 2, 1], ["USA", 2, 1], ["CAN", 1, 3]
     ]);
+});
+
+test("world coverage includes all destinations and uses an independent world denominator", () => {
+    const {world, destinations} = geography;
+    assert.deepEqual(Object.keys(destinations).sort(), data.destinations.map(([code]) => code).sort());
+    assert.equal(geography.year, 2026);
+    assert.equal(destinations.TGO.population, 8780006);
+    assert.equal(destinations.GLP.population, 372453 + 337711);
+    assert.equal(destinations.MAF.population, 44447);
+    for (const key of ["area", "population"]) {
+        const values = Object.values(destinations).map(d => d[key]);
+        assert.ok(values.every(value => Number.isFinite(value) && value > 0));
+        const covered = values.reduce((a, b) => a + b, 0);
+        assert.ok(covered < world[key] && covered > world[key] * 0.99);
+    }
+});
+
+test("citizenships take the best points per route and count each reachable place once", () => {
+    const codes = ["DEU", "CAN", "FRA", "JPN", "XXX", "YYY", "ZZZ", "AAA", "BBB"];
+    const fixture = {
+        destinations: codes.map(code => [code, code]), types: data.types,
+        passports: {DEU: {access: "721115326"}, CAN: {access: "271142332"}}
+    };
+    const geo = {destinations: Object.fromEntries(codes.map((code, i) =>
+        [code, {area: 2 ** i, population: 10 * 2 ** i}]))};
+    // Both homes count in coverage. France earns two, not three. Japan,
+    // XXX and YYY earn one each. eVisa, visa required and restricted earn zero.
+    for (const selected of [["DEU", "CAN"], ["CAN", "DEU"], ["CAN", "DEU", "CAN"]]) {
+        const result = comparison.metrics(fixture, selected, geo, "CAN");
+        assert.equal(result.atlas, 5);
+        assert.equal(result.reachable, 6);
+        assert.equal(result.area, 63);
+        assert.equal(result.population, 630);
+        assert.deepEqual([...result.improved], ["FRA", "YYY"]);
+    }
+    delete geo.destinations.DEU;
+    const missing = comparison.metrics(fixture, ["DEU"], geo);
+    assert.ok(Number.isNaN(missing.population) && Number.isNaN(missing.area));
+    assert.equal(missing.atlas, 5);
+});
+
+test("combined points retain existing routes to another home, regardless of passport order", () => {
+    const pair = comparison.metrics(data, ["DEU", "FRA"], geography);
+    const reverse = comparison.metrics(data, ["FRA", "DEU"], geography, "DEU");
+    assert.deepEqual(pair, reverse);
+    assert.ok(pair.improved.has("DEU"));
+    assert.ok(pair.atlas >= comparison.atlasScore(data, "DEU") + 2);
+    const germanRussian = comparison.metrics(data, ["DEU", "RUS"], geography);
+    assert.ok(germanRussian.improved.has("BLR"));
+    const four = comparison.metrics(data, ["DEU", "RUS", "USA", "IND"], geography);
+    for (const key of ["atlas", "reachable", "population", "area"]) {
+        assert.ok(four[key] >= germanRussian[key]);
+    }
+});
+
+test("every standalone score still matches Henley plus movement bonuses", () => {
+    for (const p of comparison.rankPassports(data, geography)) {
+        let score = p.score;
+        const covered = new Set([p.code]);
+        data.destinations.forEach(([code], i) => {
+            const free = "145".includes(p.access[i]);
+            const rule = movement.lookup(p.code, code);
+            if (rule && !rule.conditional) score += free ? 1 : 2;
+            if (free || (rule && !rule.conditional)) covered.add(code);
+        });
+        assert.equal(p.atlas, score, p.code);
+        assert.equal(p.reachable, covered.size, p.code);
+        assert.equal(p.population, [...covered].reduce((sum, code) => sum + geography.destinations[code].population, 0));
+    }
+});
+
+test("picker gains equal actual additional points for every available passport", () => {
+    const ranking = comparison.rankPassports(data, geography);
+    for (const codes of [["DEU"], ["USA", "IND", "BRA"]]) {
+        const current = comparison.metrics(data, codes, geography);
+        for (const candidate of ranking) {
+            const next = comparison.metrics(data, [...codes, candidate.code], geography);
+            assert.equal(comparison.additionalPoints(current, candidate), next.atlas - current.atlas, candidate.code);
+        }
+    }
 });
 
 test("comparison links retain order, ignore duplicates and cap at four", () => {

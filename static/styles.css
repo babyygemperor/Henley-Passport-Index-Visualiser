@@ -201,6 +201,24 @@ select { position: absolute; inset: 0; height: 100%; width: 100%; opacity: 0; }
 .compare-card button { margin-left: auto; padding: 4px; font-size: 20px; color: var(--subtle); }
 .compare-card button:hover, #end-compare:hover { color: var(--brand); }
 #end-compare { font-size: 13px; font-weight: 650; color: var(--subtle); }
+#coverage {
+    display: flex;
+    align-items: center;
+    margin: -4px 0 18px;
+    border-block: 1px solid var(--line);
+    padding-block: 13px;
+    color: var(--subtle);
+    font-size: 13px;
+    gap: 12px;
+}
+#coverage > div { flex: 1; padding-inline: clamp(8px, 1.5vw, 22px) 0; }
+#coverage > div + div { border-left: 1px solid var(--line); }
+#combined[hidden] + div, #coverage > div:first-child { padding-left: 0; border: 0; }
+#coverage strong { color: var(--ink); font-size: 23px; letter-spacing: -.04em; line-height: 1.15; margin-right: 4px; }
+#coverage #combined-score { color: var(--brand); }
+#score-gain { color: var(--brand); font-size: 13px; font-weight: 720; border-bottom: 1px dashed; }
+#score-gain:disabled { cursor: default; border: 0; color: var(--subtle); }
+#score-gain:not(:disabled):hover, #score-gain[aria-pressed=true] { border-bottom-style: solid; background: var(--wash); }
 .panel {
     background: var(--surface);
     border: 1px solid var(--line);
@@ -361,6 +379,11 @@ footer a { color: var(--ink); font-weight: 650; }
 .ranking-head h1 { font-size: 32px; }
 .ranking-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .ranking-tools .search { background: var(--surface); border: 1px solid var(--line); max-width: 320px; }
+.rank-options { display: flex; flex-wrap: wrap; gap: 0 18px; }
+#coverage-note { font-size: 13px; }
+#coverage-note a { color: var(--brand); text-decoration: underline; }
+.rank-coverage { color: var(--subtle); font-weight: 550; }
+.rank-coverage-values { display: contents; }
 .score-option { display: flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; font-size: 14px; font-weight: 650; white-space: nowrap; }
 .score-option input { margin: 0; width: 17px; height: 17px; accent-color: var(--brand); cursor: pointer; }
 #ranking-view p { color: var(--subtle); margin: 8px 0 22px; }
@@ -450,6 +473,9 @@ dialog a:hover { text-decoration: underline; }
     nav a { gap: 5px; font-size: 13px; }
     #freshness { max-width: 110px; font-size: 12px; }
     .toolbar { gap: 18px; }
+    #coverage { font-size: 12px; }
+    #coverage .caption { font-size: 10px; }
+    #coverage strong { font-size: 20px; }
     .stat { padding-left: 18px; }
     .toolbar strong { font-size: 24px; }
     #share-link { padding: 0; width: 40px; justify-content: center; }
@@ -474,6 +500,17 @@ dialog a:hover { text-decoration: underline; }
     nav { grid-row: 2; grid-column: 1 / -1; margin: 6px 0 0; gap: clamp(8px, 4vw, 28px); height: 45px; }
     .toolbar { display: grid; grid-template-columns: 1fr 1fr auto auto; gap: 12px; padding-block: 15px; }
     .comparing .toolbar { display: flex; }
+    #coverage { gap: 10px 6px; margin-bottom: 14px; padding-block: 10px; }
+    #coverage > div > :last-child { display: block; }
+    #coverage .caption { font-size: 9px; letter-spacing: .03em; }
+    .ranking-tools { align-items: flex-start; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+    .ranking-tools .search { max-width: none; }
+    .rank-line.labels .rank-coverage { display: none; }
+    .rank-coverage-values { display: flex; grid-row: 2; grid-column: 2 / span 2; justify-content: space-between; font-size: 12px; }
+    #ranking-view:has(#show-henley:checked) .rank-coverage-values { grid-column-end: span 3; }
+    .land::before { content: "Land "; }
+    .people::before { content: "Population "; }
+    .rank-line > :not(.rank-coverage-values) { grid-row: 1; }
     #passports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
     #compare-picker { height: 35px; padding: 0 9px; font-size: 12px; gap: 3px; }
     #compare-picker svg { width: 15px; }
@@ -502,8 +539,10 @@ dialog a:hover { text-decoration: underline; }
     #atlas { height: clamp(470px, 85vw, 600px); }
 }
 @media (max-width: 540px) {
-    .ranking-tools { align-items: flex-start; flex-direction: column; gap: 6px; margin-bottom: 8px; }
-    .ranking-tools .search { max-width: none; }
+    .comparing #coverage { display: grid; grid-template-columns: repeat(2, 1fr); }
+    .comparing #coverage > div:nth-child(odd) { padding-left: 0; border: 0; }
+    .rank-options { gap: 0 12px; }
+    .score-option { font-size: 13px; gap: 5px; }
     .rank-line { grid-template-columns: 36px minmax(0, 1fr); grid-auto-columns: 54px; }
     .rank-line.labels { line-height: 1.2; }
     .rank-line .country { gap: 6px; overflow-wrap: anywhere; }
@@ -536,6 +575,9 @@ dialog a:hover { text-decoration: underline; }
     .destination { padding-inline: 12px; }
 }
 @media (max-width: 360px) {
+    #coverage { font-size: 11px; }
+    #coverage .caption { font-size: 8px; letter-spacing: 0; }
+    .score-option { font-size: 12px; }
     nav a svg { display: none; }
     .top { gap: 0 7px; }
     .brand { font-size: 16px; }

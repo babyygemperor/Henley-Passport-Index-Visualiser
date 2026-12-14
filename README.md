@@ -10,7 +10,9 @@ Equal mobility scores share a rank. If five passports tie for second place, the 
 
 **Passports** shows where a passport can take you. **Destinations** shows which passports can enter the selected country or territory, including places without a passport of their own. The destination summary counts incoming passports with Henley access, excluding the home passport.
 
-Select **Compare** for up to four passports or destinations. The map shows the best available rule in each row, in order of preference: freedom of movement, visa free, visa on arrival, ETA/ESTA, eVisa, visa required, restricted. Selected countries are marked separately. The list shows each rule individually. Use **Different rules** to narrow both views, and select a country or row for details. Zoom with the mouse wheel or the map controls.
+Select **Combine** for up to four passports or **Compare** for up to four destinations. The map shows the best available rule in each row, in order of preference: freedom of movement, visa free, visa on arrival, ETA/ESTA, eVisa, visa required, restricted. Selected countries are marked separately. The list shows each rule individually. Use **Different rules** to narrow both views, and select a country or row for details. Zoom with the mouse wheel or the map controls.
+
+The passport picker previews the additional points each passport would bring to the current selection. The **combined score** takes the maximum points per destination, not the sum of the passport scores. Home gives no points by itself, but another passport can still earn points there. Adding a passport never lowers the score. Select the gain next to the combined score to show the routes that improve on the strongest individual passport (alphabetically first in a tie). The calculation compares recorded routes, not whether a particular citizenship combination is legally available.
 
 **Copy link** preserves the order, direction and view. For example, try [German and Indian passports](http://localhost:7319/#DEU+IND), [travel to Germany and India](http://localhost:7319/#destination/DEU+IND) or [movement rights in Ireland and the UK](http://localhost:7319/#destination/IRL+GBR/movement).
 
@@ -19,6 +21,18 @@ Select **Compare** for up to four passports or destinations. The map shows the b
 South American rules are directional. For example, Chile accepts five nationalities under its reciprocity scheme, while Argentina and Uruguay have broader eligibility. The rule for each route links to its source. In the Caribbean, the skills certificate scheme is conditional, while the narrower OECS and CARICOM full movement agreements take precedence where applicable.
 
 The [agreements](static/movement.js) are manually reviewed, with sources and separate rules for each direction when needed. Review the links and update the review date when changing them. The daily Henley refresh covers entry requirements only. Movement coverage is partial, so the mobility score only reflects the recorded agreements.
+
+## World coverage
+
+Reachable destinations include each home country and each destination worth at least one point. Coverage sums land and population once per reachable destination, including for multiple citizenships. Switching map views, filtering or searching does not change the totals. **World coverage** in Rankings adds these percentages without changing the order.
+
+[UN DESA, World Population Prospects 2024](https://population.un.org/wpp/) supplies the 2026 mid-year medium projection and density. Land area is estimated in km² by dividing population by density. The denominators sum all 237 UN countries and areas (excluding Antarctica), not just the 227 destinations. The [January 2026 correction for Togo](https://population.un.org/wpp/assets/Files/WPP2024_Release-Note-rev1.pdf) is included in both totals. French West Indies groups Guadeloupe and Martinique as on the map. The app's St. Maarten key (MAF) uses the UN's Sint Maarten (SXM) figures.
+
+This reference table is separate from the daily entry feed. To rebuild it, download the UN [medium projections](https://population.un.org/wpp/assets/Excel%20Files/1_Indicator%20%28Standard%29/CSV_FILES/WPP2024_Demographic_Indicators_Medium.csv.gz) and [interim update](https://population.un.org/wpp/assets/Excel%20Files/1_Indicator%20%28Standard%29/WPP2024_CSV_files_update.zip) and run:
+
+```bash
+python scripts/build_geography.py WPP2024_Demographic_Indicators_Medium.csv.gz WPP2024_CSV_files_update.zip --year 2026
+```
 
 ## Daily updates
 
