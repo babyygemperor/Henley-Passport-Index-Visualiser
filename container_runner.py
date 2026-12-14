@@ -52,6 +52,8 @@ def run_dataset_refresh(workers: int) -> int:
         sys.executable,
         "generate_dataset.py",
         "--latest-only",
+        "--output-dir",
+        os.environ.get("DATA_DIR", str(BASE_DIR)),
         "--workers",
         str(workers),
     ]
@@ -108,7 +110,11 @@ def main() -> int:
     else:
         print("[refresh] Dataset refresh loop is disabled.", flush=True)
 
-    web_process = subprocess.Popen([sys.executable, "main.py"], cwd=BASE_DIR, env=os.environ.copy())
+    bind = f"{os.environ.get('HOST', '0.0.0.0')}:{os.environ.get('PORT', '7319')}"
+    web_process = subprocess.Popen(
+        [sys.executable, "-m", "gunicorn", "--bind", bind, "--threads", "4", "main:app"],
+        cwd=BASE_DIR,
+    )
 
     def shutdown(signum: int, _frame: object) -> None:
         print(f"[runner] Received signal {signum}, stopping.", flush=True)

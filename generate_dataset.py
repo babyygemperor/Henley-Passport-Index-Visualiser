@@ -11,7 +11,10 @@ from tempfile import NamedTemporaryFile
 from time import perf_counter
 from typing import Any
 
-from dataset_constants import DATASET_VERSION_FILENAME, LATEST_COUNTS_FILENAME, LATEST_REQUIREMENTS_FILENAME
+from dataset_constants import (
+    DATASET_VERSION_FILENAME, LATEST_COUNTS_FILENAME, LATEST_REQUIREMENTS_FILENAME,
+    MIN_DESTINATIONS, MIN_PASSPORTS,
+)
 
 try:
     import pycountry
@@ -373,7 +376,7 @@ def validate_matrix(passports, passport_destinations):
     # Henley currently covers 199 passports and 227 destinations. Reject
     # truncated but otherwise successful API responses before replacing data.
     origins = {p["code"] for p in passports}
-    if len(origins) < 199 or len(origins) != len(passports) or origins != set(passport_destinations):
+    if len(origins) < MIN_PASSPORTS or len(origins) != len(passports) or origins != set(passport_destinations):
         raise ValueError("Incomplete or duplicate passport list")
 
     expected = None
@@ -381,7 +384,7 @@ def validate_matrix(passports, passport_destinations):
         codes = {d["code"] for d in destinations}
         if expected is None:
             expected = codes
-        if len(codes) < 227 or len(codes) != len(destinations) or codes != expected or not origins <= codes:
+        if len(codes) < MIN_DESTINATIONS or len(codes) != len(destinations) or codes != expected or not origins <= codes:
             raise ValueError(f"Incomplete or duplicate destinations for {origin}")
         for destination in destinations:
             pivot = destination["pivot"]

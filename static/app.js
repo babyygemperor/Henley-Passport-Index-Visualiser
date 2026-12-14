@@ -1,8 +1,6 @@
 "use strict";
 
 const byId = id => document.getElementById(id);
-const config = document.body.dataset;
-const dailyFeed = "https://raw.githubusercontent.com/babyygemperor/Henley-Passport-Index-Visualiser/passport-data/latest.json";
 const labels = {
     "Visa Free": "Visa free",
     "Visa on arrival": "Visa on arrival",
@@ -91,8 +89,10 @@ function validate(data) {
     return data;
 }
 
-async function fetchSnapshot(url) {
-    const response = await fetch(url, {cache: "no-store", signal: AbortSignal.timeout(12000)});
+async function fetchSnapshot() {
+    const response = await fetch(document.body.dataset.dataset || "/dataset", {
+        cache: "no-store", signal: AbortSignal.timeout(12000)
+    });
     if (!response.ok) throw Error("Data unavailable");
     return validate(await response.json());
 }
@@ -130,31 +130,14 @@ async function refresh() {
     lastAttempt = Date.now();
     const notice = byId("notice");
     try {
-        if (config.fallback) {
-            // The release copy and the last successful fetch also work during a feed outage.
-            if (!snapshot) {
-                try { useData(validate(JSON.parse(readPreference("passportSnapshot")))); } catch {}
-            }
-            const urls = [dailyFeed, config.fallback];
-            const [live] = await Promise.allSettled(urls.map(async url => {
-                const data = await fetchSnapshot(url);
-                if (!data.checked) throw Error("Missing check date");
-                useData(data);
-            }));
-            if (!snapshot) throw Error("No usable snapshot");
-            savePreference("passportSnapshot", JSON.stringify(snapshot));
-            if (live.status === "rejected") throw live.reason;
-        } else {
-            const base = config.apiBase === "same-origin" ? "" : config.apiBase.replace(/\/$/, "");
-            const data = await fetchSnapshot(base + "/dataset").catch(error => {
-                if (!base) throw error;
-                return fetchSnapshot(dailyFeed);
-            });
-            useData(data);
-        }
+        useData(await fetchSnapshot());
+        savePreference("passportSnapshot", JSON.stringify(snapshot));
         notice.hidden = true;
     } catch (error) {
         console.warn("Refresh failed", error);
+        if (!snapshot) {
+            try { useData(validate(JSON.parse(readPreference("passportSnapshot")))); } catch {}
+        }
         notice.textContent = snapshot ? "Daily update unavailable. Showing the last saved data. " : "Unable to load passport data. ";
         const retry = document.createElement("button");
         retry.textContent = "Retry";

@@ -1,4 +1,6 @@
 .git
+.dataset-refresh-stamp.json
+.env*
 .idea/
 venv/
 __pycache__/

@@ -5,31 +5,22 @@ import os
 import re
 import threading
 import unicodedata
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
 from flask import Flask, jsonify, redirect, render_template, request
 from flask_cors import CORS
 
-from dataset_constants import DATASET_VERSION_FILENAME, LATEST_COUNTS_FILENAME, LATEST_REQUIREMENTS_FILENAME
+from dataset_constants import (
+    DATASET_VERSION_FILENAME, LATEST_COUNTS_FILENAME, LATEST_REQUIREMENTS_FILENAME,
+    MIN_DESTINATIONS, MIN_PASSPORTS,
+)
 from generate_dataset import build_site_snapshot
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 7319
-DEFAULT_APP_ENV = "local"
-DEFAULT_LOCAL_API_BASE = "same-origin"
-DEFAULT_PROD_API_BASE = "https://passportsservice.aamin.dev"
-
-FRONTEND_ENVIRONMENTS = {
-    "local": {
-        "api_base": DEFAULT_LOCAL_API_BASE,
-        "label": "Localhost",
-    },
-    "prod": {
-        "api_base": DEFAULT_PROD_API_BASE,
-        "label": "Production",
-    },
-}
+MAX_DATA_AGE = timedelta(hours=30)
 
 COUNTRY_NAME_ALIASES = {
     "Czech Republic": "Czechia",
@@ -44,9 +35,8 @@ app = Flask(__name__, static_folder='static')
 CORS(app)
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / 'static'
-REQUIREMENTS_PATH = BASE_DIR / LATEST_REQUIREMENTS_FILENAME
-COUNTS_PATH = BASE_DIR / LATEST_COUNTS_FILENAME
-DATASET_VERSION_PATH = BASE_DIR / DATASET_VERSION_FILENAME
+DATA_DIR = Path(os.environ.get("DATA_DIR", BASE_DIR))
+DATASET_VERSION_PATH = DATA_DIR / DATASET_VERSION_FILENAME
 DATASET_LOCK = threading.RLock()
 DATASET_STATE: dict[str, object] | None = None
 DATASET_SIGNATURE: tuple[object, ...] | None = None
@@ -83,14 +73,17 @@ def get_dataset_signature() -> tuple[object, ...]:
 
     return (
         "csv",
-        REQUIREMENTS_PATH.stat().st_mtime_ns,
-        COUNTS_PATH.stat().st_mtime_ns,
+        (BASE_DIR / LATEST_REQUIREMENTS_FILENAME).stat().st_mtime_ns,
+        (BASE_DIR / LATEST_COUNTS_FILENAME).stat().st_mtime_ns,
     )
 
 
 def load_dataset_state() -> dict[str, object]:
-    df = pd.read_csv(REQUIREMENTS_PATH)
-    score_df = pd.read_csv(COUNTS_PATH)
+    # Use the image's seed only until the first completed refresh in the volume.
+    refreshed = DATASET_VERSION_PATH.exists()
+    directory = DATA_DIR if refreshed else BASE_DIR
+    df = pd.read_csv(directory / LATEST_REQUIREMENTS_FILENAME)
+    score_df = pd.read_csv(directory / LATEST_COUNTS_FILENAME)
     country_frame = (
         df[['Origin', 'Origin Code']]
         .dropna(subset=['Origin', 'Origin Code'])
@@ -109,7 +102,7 @@ def load_dataset_state() -> dict[str, object]:
         df.fillna({"Requirement": "N/A"}).to_dict('records'), score_df.to_dict('records')
     )
     snapshot["checked"] = None
-    if DATASET_VERSION_PATH.exists():
+    if refreshed:
         snapshot["checked"] = json.loads(DATASET_VERSION_PATH.read_text())["completed_at"]
     else:
         seed = json.loads((STATIC_DIR / "data/latest.json").read_text())
@@ -165,33 +158,12 @@ def resolve_country_name(country: str | None, dataset_state: dict[str, object] |
     return normalized_country_lookup.get(normalize_country_name(country))
 
 
-def get_frontend_environment() -> tuple[str, dict[str, str]]:
-    app_env = os.environ.get("APP_ENV", DEFAULT_APP_ENV).strip().lower() or DEFAULT_APP_ENV
-    if app_env not in FRONTEND_ENVIRONMENTS:
-        app_env = DEFAULT_APP_ENV
-
-    config = dict(FRONTEND_ENVIRONMENTS[app_env])
-    api_base_override = os.environ.get("PASSPORTS_API_BASE_URL", "").strip()
-    if api_base_override:
-        config["api_base"] = api_base_override
-
-    return app_env, config
-
-
 def get_asset_version(filename: str) -> str:
     asset_path = STATIC_DIR / filename
     try:
         return str(int(asset_path.stat().st_mtime))
     except FileNotFoundError:
         return "1"
-
-
-@app.after_request
-def add_headers(response):
-    response.headers['Access-Control-Allow-Origin'] = '*'  # Allow requests from any origin
-    response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'  # Allow GET, POST and OPTIONS methods
-    response.headers['Access-Control-Allow-Headers'] = 'Content-Type'  # Allow 'Content-Type' header
-    return response
 
 
 def get_visa_free_score(country):
@@ -247,6 +219,33 @@ def get_dataset():
     return response
 
 
+@app.get('/health')
+def health():
+    try:
+        page = index()
+        snapshot = get_dataset_state()["snapshot"]
+        passports = len(snapshot["passports"])
+        destinations = len(snapshot["destinations"])
+        checked = datetime.fromisoformat(snapshot["checked"].replace("Z", "+00:00"))
+        age = datetime.now(timezone.utc) - checked
+        assets = ("app.js", "comparison.js", "movement.js", "data/geography.js",
+                  "styles.css", "vendor/leaflet/leaflet.js", "countries.geojson")
+        ready = (
+            'id="map-container"' in page
+            and all((STATIC_DIR / name).stat().st_size for name in assets)
+            and passports >= MIN_PASSPORTS and destinations >= MIN_DESTINATIONS
+            and timedelta(0) <= age <= MAX_DATA_AGE
+        )
+        response = jsonify(status="ok" if ready else "unhealthy", checked=snapshot["checked"],
+                           passports=passports, destinations=destinations)
+    except Exception:
+        app.logger.exception("Passport health check failed")
+        ready = False
+        response = jsonify(status="unhealthy")
+    response.cache_control.no_store = True
+    return response, 200 if ready else 503
+
+
 @app.route('/country', methods=['POST'])
 def get_country_details():
     payload = request.get_json(silent=True) or {}
@@ -261,12 +260,8 @@ def get_country_score():
 
 @app.route('/', methods=['GET', 'POST'])
 def index():
-    app_env, frontend_config = get_frontend_environment()
     return render_template(
         'index.html',
-        app_env=app_env,
-        api_base=frontend_config["api_base"],
-        environment_label=frontend_config["label"],
         asset_versions={
             "styles": get_asset_version("styles.css"),
             "app": get_asset_version("app.js"),
