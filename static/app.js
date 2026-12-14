@@ -90,7 +90,7 @@ function validate(data) {
 }
 
 async function fetchSnapshot() {
-    const response = await fetch(document.body.dataset.dataset || "/dataset", {
+    const response = await fetch("/dataset", {
         cache: "no-store", signal: AbortSignal.timeout(12000)
     });
     if (!response.ok) throw Error("Data unavailable");
