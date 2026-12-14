@@ -38,6 +38,17 @@ const comparison = (() => {
         return score;
     }
 
+    function rankPassports(data) {
+        const rows = Object.entries(data.passports).map(([code, passport]) => ({
+            ...passport, code, atlas: atlasScore(data, code)
+        })).sort((a, b) => b.atlas - a.atlas || a.name.localeCompare(b.name, "en"));
+        rows.forEach((passport, index) => {
+            const previous = rows[index - 1];
+            passport.rank = previous?.atlas === passport.atlas ? previous.rank : index + 1;
+        });
+        return rows;
+    }
+
     function group(keys) {
         if (keys.includes("N/A")) return "N/A";
         if (keys.length === 1) return keys[0];
@@ -71,5 +82,5 @@ const comparison = (() => {
         }));
     }
 
-    return {limit, accents, preference, parse, destinations, movementStatus, displayStatus, atlasScore, entryAccess};
+    return {limit, accents, preference, parse, destinations, movementStatus, displayStatus, atlasScore, rankPassports, entryAccess};
 })();

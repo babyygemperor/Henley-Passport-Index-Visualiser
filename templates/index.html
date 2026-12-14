@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="/static/styles.css?v={{ asset_versions.styles }}">
     <script defer src="/static/vendor/leaflet/leaflet.js"></script>
     <script defer src="/static/movement.js?v=20261214-6"></script>
-    <script defer src="/static/comparison.js?v=20261214-4"></script>
+    <script defer src="/static/comparison.js?v=20261214-7"></script>
     <script defer src="/static/app.js?v={{ asset_versions.app }}"></script>
 </head>
 <body data-app-env="{{ app_env }}" data-api-base="{{ api_base }}">
@@ -50,8 +50,8 @@
                 <svg><use href="#arrow"/></svg>
                 <select id="select_country" aria-label="Choose passport"></select>
             </label>
-            <div class="stat"><span id="score-title" class="caption">Atlas score</span><strong id="selected-score-label"></strong> <span id="score-total"></span></div>
-            <a class="stat" id="rank-stat" href="#rankings"><span class="caption">Atlas rank</span><strong id="rank"></strong> <span id="rank-total"></span></a>
+            <div class="stat"><span id="score-title" class="caption">Mobility score</span><strong id="selected-score-label"></strong> <span id="score-total"></span></div>
+            <a class="stat" id="rank-stat" href="#rankings"><span class="caption">Mobility rank</span><strong id="rank"></strong> <span id="rank-total"></span></a>
             <div class="stat" id="movement-stat" hidden><span class="caption">Free movement</span><strong id="movement-count"></strong></div>
             <div id="passports" aria-label="Compared passports" hidden></div>
             <label id="compare-picker">
@@ -117,10 +117,16 @@
     <section id="ranking-view" hidden>
         <div class="ranking-head">
             <h1>Passport rankings</h1>
-            <label class="search"><svg><use href="#search"/></svg><input id="rank-search" type="search" placeholder="Search passports" aria-label="Search passports"></label>
         </div>
-        <p>Atlas gives 2 points for documented freedom of movement and 1 for visa-free entry, visa on arrival or ETA / ESTA. Each destination counts once. Conditional agreements earn no bonus. Movement coverage is partial.</p>
-        <div class="panel"><div class="rank-line labels"><span>Rank</span><span>Passport</span><span>Henley</span><span>Atlas</span></div><div id="rank-list"></div></div>
+        <p>The mobility score counts each destination once: 2 points for documented freedom of movement or 1 for visa-free entry, visa on arrival or ETA / ESTA. Conditional agreements earn no bonus. Movement coverage is partial.</p>
+        <div class="ranking-tools">
+            <label class="search"><svg><use href="#search"/></svg><input id="rank-search" type="search" placeholder="Search passports" aria-label="Search passports"></label>
+            <label class="score-option"><input id="show-henley" type="checkbox" autocomplete="off">Show Henley score</label>
+        </div>
+        <div class="panel">
+            <div class="rank-line labels"><span>Rank</span><span>Passport</span><span id="henley-heading" hidden>Henley score</span><span>Mobility score</span></div>
+            <div id="rank-list"></div>
+        </div>
     </section>
     <footer>
         <span>Source &nbsp;<a href="https://www.henleyglobal.com/passport-index/methodology" target="_blank" rel="noopener">Henley Passport Index &#8599;</a></span>

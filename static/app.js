@@ -111,14 +111,7 @@ function useData(data) {
     if (snapshot?.checked && (!data.checked || Date.parse(data.checked) <= Date.parse(snapshot.checked))) return;
     snapshot = data;
     showDate();
-    ranking = Object.entries(data.passports).map(([code, record]) => ({
-        code, ...record, atlas: comparison.atlasScore(data, code)
-    })).sort((a, b) => b.atlas - a.atlas || b.score - a.score || compareNames(a, b));
-    let rank = 0;
-    ranking.forEach((passport, i) => {
-        if (passport.atlas !== ranking[i - 1]?.atlas) rank++;
-        passport.rank = rank;
-    });
+    ranking = comparison.rankPassports(data);
     places = Object.fromEntries(data.destinations.map(([code, name], i) => {
         const visitors = ranking.filter(p => comparison.entryAccess.has(data.types[p.access[i]])).length;
         return [code, {code, name: data.passports[code]?.name || name, visitors}];
@@ -202,7 +195,7 @@ function renderSelection() {
         const name = span(p.name, "compare-name");
         name.title = p.name;
         const details = span("");
-        details.append(name, span(inbound ? p.visitors + " with access" : "Atlas " + p.atlas + " · Rank #" + p.rank, "compare-stats"));
+        details.append(name, span(inbound ? p.visitors + " with access" : "Mobility " + p.atlas + " · Rank #" + p.rank, "compare-stats"));
         const remove = document.createElement("button");
         remove.textContent = "×";
         remove.setAttribute("aria-label", "Remove " + p.name);
@@ -259,7 +252,7 @@ function renderRoute() {
     countries = comparison.destinations(snapshot, selection, mobility, inbound);
     byId("rank-stat").hidden = inbound;
     byId("movement-stat").hidden = !inbound;
-    byId("score-title").textContent = inbound ? "With access" : "Atlas score";
+    byId("score-title").textContent = inbound ? "With access" : "Mobility score";
     byId("selected-score-label").textContent = inbound ? country.visitors : country.atlas;
     byId("score-total").textContent = inbound ? "/ " + (ranking.length - Number(!!snapshot.passports[code])) : "pts";
     if (inbound) {
@@ -306,6 +299,8 @@ function span(content, className = "") {
 
 function renderRankings() {
     const query = normalize(byId("rank-search").value);
+    const showHenley = byId("show-henley").checked;
+    byId("henley-heading").hidden = !showHenley;
     const list = byId("rank-list");
     const rows = ranking.filter(p => normalize(p.name + " " + p.code).includes(query)).map(p => {
         const link = document.createElement("a");
@@ -313,7 +308,9 @@ function renderRankings() {
         link.className = "rank-line";
         const name = span("", "country");
         name.append(flag(p.code), p.name);
-        link.append(span("#" + p.rank), name, span(p.score), span(p.atlas));
+        link.append(span("#" + p.rank), name);
+        if (showHenley) link.append(span(p.score));
+        link.append(span(p.atlas));
         return link;
     });
     list.replaceChildren(...(rows.length ? rows : [span("No matching passports", "empty")]));
@@ -471,7 +468,7 @@ function showDetails(entry) {
     byId("detail-title").textContent = entry?.name || (mobility ? "Freedom of movement" : "Entry rules");
     if (!entry) {
         if (inbound) body.append(paragraph("Destinations shows entry rules for each incoming passport. The access count uses Henley entry rules and excludes the destination's own passport."));
-        body.append(paragraph("Atlas awards 2 points for freedom of movement and 1 for visa-free entry, visa on arrival or ETA / ESTA. Each route counts once. The original Henley score is shown in Rankings."));
+        body.append(paragraph("The mobility score awards 2 points for freedom of movement and 1 for visa-free entry, visa on arrival or ETA / ESTA. Each route counts once. You can show the original Henley score in Rankings."));
         body.append(paragraph("Free movement includes nationality-based residence routes. Where marked, you must apply and receive approval before settling or working. Routes limited to particular jobs, worker categories or quotas are conditional and earn no bonus."));
         body.append(paragraph(mobility
             ? "Comparison colours show who has documented freedom of movement. Conditional routes are listed separately."
@@ -634,6 +631,7 @@ filter.onchange = () => applyFilter(filter.value);
 search.oninput = renderDestinations;
 byId("active-filter").onclick = () => applyFilter("");
 byId("rank-search").oninput = renderRankings;
+byId("show-henley").onchange = renderRankings;
 window.addEventListener("hashchange", () => {
     renderRoute();
     if (!document.body.classList.contains("expanded")) window.scrollTo(0, 0);

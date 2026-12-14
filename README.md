@@ -2,7 +2,9 @@
 
 [Explore the map](https://passports.aamin.dev/) or [compare passport rankings](https://passports.aamin.dev/#rankings). Choose a passport on the map or in the selector, then use the legend to filter destinations. Each passport has a direct link, for example [India](https://passports.aamin.dev/#IND).
 
-Rankings use the **Atlas score**. Documented freedom of movement earns 2 points per destination. Visa-free entry, visa on arrival and travel authorisations (ETA/ESTA) earn 1 point each. Each destination counts once. Conditional agreements earn no bonus. The [Henley score](https://www.henleyglobal.com/passport-index/methodology) is displayed alongside it, unchanged. Always check official entry rules before travelling.
+Rankings use the **mobility score**. Documented freedom of movement earns 2 points per destination. Visa-free entry, visa on arrival and travel authorisations (ETA/ESTA) earn 1 point each. Each destination counts once. Conditional agreements earn no bonus. Always check official entry rules before travelling.
+
+Equal mobility scores share a rank. If five passports tie for second place, the next rank is seventh. Select **Show Henley score** to compare the original [Henley score](https://www.henleyglobal.com/passport-index/methodology) alongside the mobility score without changing the order or ranks.
 
 ## Comparing passports and destinations
 
@@ -16,7 +18,7 @@ Select **Compare** for up to four passports or destinations. The map shows the b
 
 South American rules are directional. For example, Chile accepts five nationalities under its reciprocity scheme, while Argentina and Uruguay have broader eligibility. The rule for each route links to its source. In the Caribbean, the skills certificate scheme is conditional, while the narrower OECS and CARICOM full movement agreements take precedence where applicable.
 
-The [agreements](static/movement.js) are manually reviewed, with sources and separate rules for each direction when needed. Review the links and update the review date when changing them. The daily Henley refresh covers entry requirements only. Movement coverage is partial, so the Atlas score only reflects the recorded agreements.
+The [agreements](static/movement.js) are manually reviewed, with sources and separate rules for each direction when needed. Review the links and update the review date when changing them. The daily Henley refresh covers entry requirements only. Movement coverage is partial, so the mobility score only reflects the recorded agreements.
 
 ## Daily updates
 

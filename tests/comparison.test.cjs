@@ -11,6 +11,29 @@ const load = name => vm.runInContext(readFileSync(require.resolve("../static/" +
 const movement = load("movement");
 const comparison = load("comparison");
 
+test("five passports sharing second place are followed by seventh place", () => {
+    const passports = Object.fromEntries([8, 9, 8, 10, 9, 9, 9, 9, 7].map((score, i) =>
+        ["P" + i, {name: "Passport " + i, score}]));
+    const rows = comparison.rankPassports({passports, destinations: []});
+    assert.deepEqual(Array.from(rows, p => p.rank), [1, 2, 2, 2, 2, 2, 7, 7, 9]);
+});
+
+test("Atlas ties are alphabetical even when Henley scores differ", () => {
+    const fixture = {
+        destinations: [["FRA", "France"], ["JPN", "Japan"]],
+        types: data.types,
+        passports: {
+            USA: {name: "United States", access: "11", score: 2},
+            DEU: {name: "Germany", access: "12", score: 1},
+            CAN: {name: "Canada", access: "12", score: 1}
+        }
+    };
+    const rows = comparison.rankPassports(fixture);
+    assert.deepEqual(Array.from(rows, p => [p.code, p.atlas, p.rank]), [
+        ["DEU", 2, 1], ["USA", 2, 1], ["CAN", 1, 3]
+    ]);
+});
+
 test("comparison links retain order, ignore duplicates and cap at four", () => {
     const state = comparison.parse("#ind+DEU+IND+XXX+USA+AUS+NZL/movement", data.passports, "JPN");
     assert.deepEqual([...state.codes], ["IND", "DEU", "USA", "AUS"]);
